@@ -60,7 +60,14 @@ class QueryEngine:
                     yield event
                     continue
 
-                if event["type"] in ("step_start", "step_complete", "step_failed", "step_cancelled", "context_status"):
+                if event["type"] in (
+                    "step_start",
+                    "step_complete",
+                    "step_failed",
+                    "step_cancelled",
+                    "context_status",
+                    "config_updated",
+                ):
                     yield event
                     continue
 
@@ -117,7 +124,30 @@ class QueryEngine:
                 "message": getattr(safe_exc, "message", str(safe_exc)),
                 "details": getattr(safe_exc, "details", None),
             }
-            await self.db.commit()
+            try:
+                await self.db.commit()
+            except Exception as commit_err:
+                logger.warning(
+                    "[QueryEngine] Failed to commit failed run status on main session: %s. Using fallback session.",
+                    commit_err,
+                )
+                try:
+                    if getattr(self.db, "is_active", False):
+                        await self.db.rollback()
+                except Exception:
+                    pass
+                try:
+                    from app.database.database import AsyncSessionLocal
+                    from app.models.run import Run as RunModel
+                    async with AsyncSessionLocal() as session:
+                        r = await session.get(RunModel, run.id)
+                        if r:
+                            r.status = "failed"
+                            r.completed_at = datetime.now(UTC)
+                            r.error = run.error
+                            await session.commit()
+                except Exception as fb_err:
+                    logger.error("[QueryEngine] Fallback failed to persist run status: %s", fb_err)
             yield {"type": "error", "error": run.error}
 
     async def _persist_run_result(

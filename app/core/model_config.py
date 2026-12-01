@@ -1,31 +1,39 @@
 """Global allowlists for models and generation providers."""
 
+SUPPORTED_EMBEDDING_MODELS = frozenset(
+    {
+        "BAAI/bge-large-en-v1.5",
+        "all-MiniLM-L6-v2",
+    }
+)
 
-
-SUPPORTED_EMBEDDING_MODELS = frozenset({
-    "BAAI/bge-large-en-v1.5",
-    "all-MiniLM-L6-v2",
-})
-
-SUPPORTED_RERANKING_MODELS = frozenset({
-    "cross-encoder/ms-marco-MiniLM-L-6-v2",
-    "BAAI/bge-reranker-base",
-    "BAAI/bge-reranker-large",
-})
+SUPPORTED_RERANKING_MODELS = frozenset(
+    {
+        "cross-encoder/ms-marco-MiniLM-L-6-v2",
+        "BAAI/bge-reranker-base",
+        "BAAI/bge-reranker-large",
+    }
+)
 
 SUPPORTED_GENERATION_MODELS = {
     # "openai": frozenset({"gpt-4o"}),
-    "groq": frozenset({
-        "gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-20b",
-    }),
-    "gemini": frozenset({
-        "gemini-3.8-flash",
-        "gemini-3.7-flash",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite",
-    }),
+    "groq": frozenset(
+        {
+            "gpt-oss-120b",
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+        }
+    ),
+    "gemini": frozenset(
+        {
+            "gemini-3.8-flash",
+            "gemini-3.7-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+        }
+    ),
 }
 
 

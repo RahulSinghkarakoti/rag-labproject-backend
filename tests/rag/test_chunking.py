@@ -70,3 +70,12 @@ def test_invalid_overlap():
             chunk_size=100,
             chunk_overlap=100,
         )
+
+
+def test_chunking_config_rejects_overlap_gte_chunk_size():
+    from pydantic import ValidationError
+
+    from app.schemas.knowledge_base import ChunkingConfig
+
+    with pytest.raises(ValidationError, match="chunk_overlap must be smaller than chunk_size"):
+        ChunkingConfig(chunk_size=200, chunk_overlap=200)

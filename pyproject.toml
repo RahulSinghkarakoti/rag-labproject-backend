@@ -42,6 +42,7 @@ package = false
 
 [dependency-groups]
 dev = [
+    "deepeval>=4.3.4",
     "pytest>=9.1.1",
     "ruff>=0.17.4",
 ]

@@ -23,7 +23,7 @@ class QueryTransformationConfig(BaseModel):
         "sub_queries",
     ] = "none"
     query_count: int = Field(
-        default=3,
+        default=2,
         ge=1,
         le=10,
         description="Number of queries/hypotheses to generate for multi_query, sub_queries, or hyde",
@@ -69,8 +69,8 @@ class QueryTransformationConfig(BaseModel):
 class RetrievalConfig(BaseModel):
     strategy: Literal["hybrid", "dense", "sparse", "mmr"] = "hybrid"
     alpha: float = Field(default=0.5, ge=0.0, le=1.0)
-    top_k: int = Field(default=8, ge=1, le=100)
-    fetch_k: int = Field(default=20, ge=1, le=200)
+    top_k: int = Field(default=4, ge=1, le=100)
+    fetch_k: int = Field(default=8, ge=1, le=200)
     similarity_threshold: float | None = Field(default=None, ge=-1.0, le=1.0)
     mmr_lambda: float = Field(default=0.5, ge=0.0, le=1.0)
     sparse_model: str = Field(default="bm25", min_length=1, max_length=100)
@@ -84,8 +84,8 @@ class RetrievalConfig(BaseModel):
 class RerankingConfig(BaseModel):
     enabled: bool = True
     model: str = Field(default="cross-encoder/ms-marco-MiniLM-L-6-v2", min_length=1, max_length=200)
-    top_n: int = Field(default=10, ge=1, le=200)
-    top_k: int = Field(default=10, ge=1, le=100)
+    top_n: int = Field(default=4, ge=1, le=200)
+    top_k: int = Field(default=4, ge=1, le=100)
     batch_size: int = Field(default=16, ge=1, le=256)
     score_threshold: float | None = None
     return_documents: bool = True
@@ -117,7 +117,7 @@ class GenerationConfig(BaseModel):
         description="Model name/identifier",
     )
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
-    max_tokens: int = Field(default=1000, ge=1, le=32000)
+    max_tokens: int = Field(default=600, ge=1, le=32000)
     citation_enforced: bool = False
     chat_mode: Literal["conversational", "strict"] = "conversational"
     suggest_followups: bool = True
@@ -154,12 +154,17 @@ class GenerationConfig(BaseModel):
 
 
 class ThreadConfig(BaseModel):
+    auto_route: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("auto_route", "auto_config", "adaptive_mode"),
+        description="If True, AI dynamically determines and updates the optimal RAG pipeline configuration.",
+    )
     query_transformation: QueryTransformationConfig = Field(default_factory=QueryTransformationConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     reranking: RerankingConfig = Field(default_factory=RerankingConfig)
     generation: GenerationConfig = Field(default_factory=GenerationConfig)
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
 
 class ThreadCreate(BaseModel):

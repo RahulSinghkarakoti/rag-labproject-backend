@@ -1,8 +1,11 @@
+import logging
 from typing import Any
 
 from app.core.model_config import SUPPORTED_RERANKING_MODELS
 from app.rag.model_registry import ModelRegistry
 from app.rag.reranking.base import BaseReranker
+
+logger = logging.getLogger(__name__)
 
 
 def _load_model(model_name: str):
@@ -14,7 +17,7 @@ _load_model.cache_clear = ModelRegistry.clear_reranking_models
 
 def preload_reranking_models(model_names: list[str] | None = None) -> None:
     for model_name in SUPPORTED_RERANKING_MODELS if model_names is None else model_names:
-        print(f"[ModelRegistry] Loading reranking model: {model_name}", flush=True)
+        logger.info("[ModelRegistry] Loading reranking model: %s", model_name)
         _load_model(model_name)
 
 

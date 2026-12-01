@@ -1,5 +1,8 @@
+import logging
 import sys
 from typing import TYPE_CHECKING
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     pass
@@ -34,7 +37,7 @@ _load_model.cache_clear = ModelRegistry.clear_embedding_models
 
 def preload_embedding_models(model_names: list[str] | None = None) -> None:
     for model_name in SUPPORTED_EMBEDDING_MODELS if model_names is None else model_names:
-        print(f"[ModelRegistry] Loading embedding model: {model_name}", flush=True)
+        logger.info("[ModelRegistry] Loading embedding model: %s", model_name)
         _load_model(model_name)
 
 

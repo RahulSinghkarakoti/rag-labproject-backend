@@ -4,11 +4,15 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
+from app.api.auth import oauth_login
 from app.api.documents import get_document
+from app.api.knowledge_base import get_knowledge_base_documents, update_knowledge_base
 from app.api.projects import get_project
 from app.models.document import Document
 from app.models.knowledge_base import KnowledgeBase
 from app.models.project import Project
+from app.schemas.auth import OAuthLoginRequest
+from app.schemas.knowledge_base import KnowledgeBaseUpdateRequest
 
 
 class FakeResult:
@@ -17,6 +21,9 @@ class FakeResult:
         self._all_vals = all_vals or []
 
     def scalar_one_or_none(self):
+        return self._one
+
+    def scalar_one(self):
         return self._one
 
     def scalars(self):
@@ -145,55 +152,89 @@ def test_v1_mount_routes():
     assert len(api_paths) == 0, f"Found unversioned /api routes that should be disabled: {api_paths}"
 
 
-def test_message_response_strips_citations_from_metadata():
-    from app.schemas.thread import MessageResponse
+@pytest.mark.anyio
+async def test_get_knowledge_base_documents_rejects_unowned_kb():
+    project_id = uuid4()
+    foreign_kb_id = uuid4()
+    user = SimpleNamespace(id=1)
 
-    msg_id = uuid4()
-    thread_id = uuid4()
-    raw_data = {
-        "id": msg_id,
-        "thread_id": thread_id,
-        "parent_message_id": None,
-        "role": "assistant",
-        "content": "Test content",
-        "content_json": None,
-        "sequence": 1,
-        "status": "completed",
-        "metadata": {
-            "run_id": "dce755c6-70c5-4167-9341-d60cf8d6bede",
-            "created_at": "2026-11-18T15:43:01.910849+00:00",
-            "citations": [
-                {"name": "01_product_overview.md", "index": 1, "mime_type": "text/markdown"},
-                {"name": "01_product_overview.md", "index": 2, "mime_type": "text/markdown"},
-            ],
-            "context_window": {"limit": 8192, "tokens": 622},
-        },
-    }
+    class FakeDBLocal:
+        async def execute(self, stmt):
+            return FakeResult(Project(id=project_id, user_id=1, name="Proj"))
 
-    validated = MessageResponse.model_validate(raw_data)
-    assert "citations" not in validated.metadata
-    assert validated.metadata["run_id"] == "dce755c6-70c5-4167-9341-d60cf8d6bede"
-    assert validated.metadata["context_window"] == {"limit": 8192, "tokens": 622}
+        async def scalar(self, stmt):
+            return None
 
-    # Also test from ORM Message object with metadata_ attribute
-    from app.models.message import Message
+    with pytest.raises(HTTPException) as exc_info:
+        await get_knowledge_base_documents(
+            project_id=project_id,
+            kb_id=foreign_kb_id,
+            current_user=user,
+            db=FakeDBLocal(),
+        )
+    assert exc_info.value.status_code == 404
 
-    orm_msg = Message(
-        id=msg_id,
-        thread_id=thread_id,
-        role="assistant",
-        content="ORM content",
-        sequence=2,
-        status="completed",
-        metadata_={
-            "run_id": "run-123",
-            "citations": [{"name": "test.pdf", "index": 1}],
-            "created_at": "2026-11-18T15:43:01Z",
-        },
+
+@pytest.mark.anyio
+async def test_update_knowledge_base_succeeds_and_returns_doc_count():
+    project_id = uuid4()
+    kb_id = uuid4()
+    user = SimpleNamespace(id=1)
+    kb = KnowledgeBase(
+        id=kb_id,
+        project_id=project_id,
+        user_id=1,
+        name="Old Name",
+        description="Old",
+        chunking_config={"strategy": "recursive", "chunk_size": 1000, "chunk_overlap": 200},
+        embedding_config={"model": "all-MiniLM-L6-v2"},
+        indexing_config={},
+        metadata_={},
     )
-    validated_orm = MessageResponse.model_validate(orm_msg)
-    assert "citations" not in validated_orm.metadata
-    assert validated_orm.metadata["run_id"] == "run-123"
+
+    class FakeDBLocal:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, stmt):
+            self.calls += 1
+            if self.calls == 1:
+                return FakeResult(one=Project(id=project_id, user_id=1, name="Proj"))
+            if self.calls == 2:
+                return FakeResult(one=kb)
+            return FakeResult(one=3)
+
+        async def commit(self):
+            pass
+
+        async def refresh(self, obj):
+            pass
+
+    resp = await update_knowledge_base(
+        project_id=project_id,
+        kb_id=kb_id,
+        payload=KnowledgeBaseUpdateRequest(name="New Name"),
+        current_user=user,
+        db=FakeDBLocal(),
+    )
+    assert resp.success is True
+    assert resp.data.name == "New Name"
+    assert resp.data.document_count == 3
+
+
+@pytest.mark.anyio
+async def test_oauth_login_rejects_bad_internal_secret():
+    request = SimpleNamespace(headers={"X-Internal-Auth": "wrong-secret"})
+    payload = OAuthLoginRequest(
+        provider="google",
+        provider_user_id="123",
+        email="user@example.com",
+        name="User",
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await oauth_login(request=request, data=payload, db=SimpleNamespace())
+    assert exc_info.value.status_code == 401
+
 
 
 

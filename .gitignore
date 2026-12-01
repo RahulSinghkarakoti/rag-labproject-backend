@@ -16,6 +16,7 @@ wheels/
 .pytest_cache
 .ruff_cache
 .rederive
+.deepeval
 
 # Diagram dumps
 *.png
@@ -27,3 +28,7 @@ start.sh
 
 uploaded_files/*
 !uploaded_files/.gitkeep
+
+# Application logs
+logs/
+*.log

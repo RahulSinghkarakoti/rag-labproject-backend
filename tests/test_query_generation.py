@@ -34,8 +34,11 @@ async def test_query_pipeline_generates_from_queries_documents_and_memory():
     thread = MagicMock(id=uuid4(), knowledge_bases=[])
     message = MagicMock(content="What is RAG?", sequence=1)
     db = AsyncMock()
-    db.scalars.return_value = MagicMock()
-    db.scalars.return_value.all.return_value = []
+    mock_res = MagicMock()
+    mock_res.all.return_value = []
+    mock_res.first.return_value = None
+    db.scalars.return_value = mock_res
+    db.execute.return_value = mock_res
     pipeline = QueryPipeline(
         db=db,
         config={"generation": {"model": "gpt-oss-120b", "temperature": 0.1, "max_tokens": 200}},
@@ -62,8 +65,11 @@ async def test_query_pipeline_generates_from_queries_documents_and_memory():
 async def test_query_pipeline_streams_and_assembles_response():
     provider = StreamingProvider()
     db = AsyncMock()
-    db.scalars.return_value = MagicMock()
-    db.scalars.return_value.all.return_value = []
+    mock_res = MagicMock()
+    mock_res.all.return_value = []
+    mock_res.first.return_value = None
+    db.scalars.return_value = mock_res
+    db.execute.return_value = mock_res
     pipeline = QueryPipeline(
         db=db,
         config={"generation": {"model": "gpt-oss-120b"}},

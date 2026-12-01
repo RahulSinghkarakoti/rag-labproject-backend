@@ -15,6 +15,10 @@ class APIError(BaseModel):
         default=None,
         description="Optional error context, field validation errors, or provider details",
     )
+    request_id: str | None = Field(
+        default=None,
+        description="Correlation ID for tracking the request across logs and traces",
+    )
 
 
 class APIResponse(BaseModel, Generic[T]):

@@ -138,7 +138,30 @@ class PipelineStepExecutor:
 
         elif isinstance(result, dict):
             try:
-                return jsonable_encoder(result)
+                formatted_dict = dict(result)
+                for doc_key in ("fused_documents", "documents", "reranked_documents", "retrieved_documents"):
+                    if doc_key in formatted_dict and isinstance(formatted_dict[doc_key], list):
+                        formatted_list = []
+                        for item in formatted_dict[doc_key]:
+                            if hasattr(item, "id") and hasattr(item, "content"):
+                                formatted_list.append(
+                                    {
+                                        "id": str(item.id),
+                                        "name": getattr(getattr(item, "document", None), "name", None) or "Unknown",
+                                        "snippet": item.content[:200] + "..."
+                                        if item.content and len(item.content) > 200
+                                        else item.content,
+                                        "score": getattr(item, "score", None),
+                                        "rerank_score": getattr(item, "rerank_score", None),
+                                    }
+                                )
+                            else:
+                                try:
+                                    formatted_list.append(jsonable_encoder(item))
+                                except Exception:
+                                    formatted_list.append(str(item))
+                        formatted_dict[doc_key] = formatted_list
+                return jsonable_encoder(formatted_dict)
             except Exception:
                 return {"count": len(result)}
         else:
@@ -224,6 +247,7 @@ class PipelineStepExecutor:
         coro: Coroutine[Any, Any, T] | Awaitable[T],
         input_data: dict | None = None,
         config: dict | None = None,
+        parent_step_id: Any | None = None,
     ):
         """
         Execute a pipeline step as an async generator, emitting:
@@ -243,9 +267,19 @@ class PipelineStepExecutor:
 
         step = None
         if self.run_manager:
-            step = await self.run_manager.start_step(
-                step_name, input_data=input_data, config=config
-            )
+            try:
+                step = await self.run_manager.start_step(
+                    step_name,
+                    input_data=input_data,
+                    config=config,
+                    parent_step_id=parent_step_id,
+                )
+            except TypeError:
+                step = await self.run_manager.start_step(
+                    step_name,
+                    input_data=input_data,
+                    config=config,
+                )
             yield ("step_start", serialize_step(step), None)
 
         start = time.monotonic()

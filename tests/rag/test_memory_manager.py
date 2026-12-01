@@ -49,6 +49,9 @@ async def test_memory_manager_sliding_window_under_threshold():
     mock_result = MagicMock()
     mock_result.all.return_value = messages
     mock_db.scalars.return_value = mock_result
+    mock_exec_result = MagicMock()
+    mock_exec_result.first.return_value = None
+    mock_db.execute.return_value = mock_exec_result
 
     mgr = MemoryManager(db=mock_db, max_turns=50)
     recent_turns, summary, is_summarized = await mgr.get_conversation_context(
@@ -77,6 +80,9 @@ async def test_memory_manager_triggers_compaction_for_older_turns(monkeypatch):
     mock_result = MagicMock()
     mock_result.all.return_value = messages
     mock_db.scalars.return_value = mock_result
+    mock_exec_result = MagicMock()
+    mock_exec_result.first.return_value = None
+    mock_db.execute.return_value = mock_exec_result
 
     mock_provider = AsyncMock()
     mock_provider.ainvoke.return_value = "Summary of turns 1 to 10."

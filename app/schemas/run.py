@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class RunStepResponse(BaseModel):
     id: UUID
     run_id: UUID
+    parent_step_id: UUID | None = None
     step_type: str
     sequence: int
     status: str

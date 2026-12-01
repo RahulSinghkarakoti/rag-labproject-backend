@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi import HTTPException
 
@@ -8,7 +9,7 @@ from app.models.audit_log import AuthLog
 from app.models.auth import RefreshToken
 from app.models.user import User
 from app.services.auth_service import AuthService
-from tests.test_new_services import MockDB, MockResult
+from tests.conftest import MockDB, MockResult
 
 
 @pytest.mark.anyio

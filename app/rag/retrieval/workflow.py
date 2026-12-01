@@ -44,6 +44,19 @@ class RetrievalWorkflow:
             all_dense = []
             all_sparse = []
 
+            # Batch compute embeddings upfront across queries in a single forward pass
+            query_embeddings: dict[str, list[float]] = {}
+            if strategy in {"dense", "hybrid", "mmr"}:
+                if len(queries) == 1:
+                    query_embeddings[queries[0]] = await asyncio.to_thread(
+                        embedder.embed_query, queries[0]
+                    )
+                else:
+                    embeddings = await asyncio.to_thread(
+                        embedder.embed_documents, queries
+                    )
+                    query_embeddings = dict(zip(queries, embeddings, strict=False))
+
             async def process_query(query, emb=embedder, flt=filters):
                 res_dense = []
                 res_sparse = []
@@ -60,6 +73,7 @@ class RetrievalWorkflow:
                         query,
                         top_k=candidate_fetch_k,
                         filters=flt,
+                        query_embedding=query_embeddings.get(query),
                     )
 
                     if config.similarity_threshold is not None:
@@ -82,7 +96,7 @@ class RetrievalWorkflow:
                     res_sparse.extend(sparse_results)
                 return res_dense, res_sparse
 
-            results = [await process_query(q) for q in queries]
+            results = await asyncio.gather(*[process_query(q) for q in queries])
             for res_dense, res_sparse in results:
                 all_dense.extend(res_dense)
                 all_sparse.extend(res_sparse)

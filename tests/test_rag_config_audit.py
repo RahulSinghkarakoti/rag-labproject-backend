@@ -1,26 +1,27 @@
-import pytest
-from unittest.mock import MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
-from app.schemas.thread import (
-    RerankingConfig,
-    RetrievalConfig,
-    ThreadConfig,
-    GenerationConfig,
-)
+import pytest
+
 from app.core.model_config import (
     SUPPORTED_GENERATION_MODELS,
     validate_generation_model,
 )
-from app.rag.reranking.reranker import rerank_documents
 from app.rag.memory.context import (
-    build_generation_prompt,
-    FOLLOWUP_SUGGESTIONS_PROMPT,
     CONVERSATIONAL_SYSTEM_PROMPT,
+    FOLLOWUP_SUGGESTIONS_PROMPT,
+    build_generation_prompt,
 )
-from app.rag.query.sub_queries import SubQueryDecomposer
 from app.rag.query.hyde import HyDETransformer
 from app.rag.query.rewriter import QueryRewriter
 from app.rag.query.step_back import StepBackTransformer
+from app.rag.query.sub_queries import SubQueryDecomposer
+from app.rag.reranking.reranker import rerank_documents
+from app.schemas.thread import (
+    GenerationConfig,
+    RerankingConfig,
+    RetrievalConfig,
+    ThreadConfig,
+)
 
 
 def test_reranking_config_top_n_sync():

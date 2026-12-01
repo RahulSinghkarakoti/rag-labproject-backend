@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ruff: noqa: E402
 """
 Ingestion script for RAG Evaluation Benchmark.
 Ingests 21 documents from /home/rahulkarakoti/Downloads/archive/documents.csv
@@ -20,14 +21,14 @@ if str(PROJECT_ROOT) not in sys.path:
 # Increase CSV max field size for large text bodies
 csv.field_size_limit(sys.maxsize)
 
-from sqlalchemy import delete, select
 from langchain_core.documents import Document as LCDocument
+from sqlalchemy import delete, select
 
 from app.database.database import AsyncSessionLocal
-from app.models.knowledge_base import KnowledgeBase
 from app.models.document import Document, DocumentChunk
+from app.models.knowledge_base import KnowledgeBase
 from app.models.user import User
-from app.rag.chunking import RecursiveChunker
+from app.rag.chunking import SemanticChunker
 from app.rag.embeddings import SentenceTransformerEmbedder
 
 DEFAULT_DATASET_DIR = EVAL_DIR / "dataset"
@@ -53,8 +54,8 @@ async def ingest_dataset(dataset_dir: Path = DEFAULT_DATASET_DIR, force_reindex:
     print(f"🚀 Initializing Eval Ingestion from: {docs_csv}")
     print(f"   Model: {EMBEDDING_MODEL} | Chunk Size: {CHUNK_SIZE} | Overlap: {CHUNK_OVERLAP}")
 
-    chunker = RecursiveChunker(chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP)
     embedder = SentenceTransformerEmbedder(model_name=EMBEDDING_MODEL)
+    chunker = SemanticChunker(chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP,embedder=embedder)
 
     async with AsyncSessionLocal() as session:
         user_id = await get_or_create_eval_user(session)
@@ -100,7 +101,7 @@ async def ingest_dataset(dataset_dir: Path = DEFAULT_DATASET_DIR, force_reindex:
         kb_id = kb.id
         print(f"📂 Reading {docs_csv}...")
         raw_rows = []
-        with open(docs_csv, "r", encoding="utf-8") as f:
+        with open(docs_csv, encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for row in reader:
                 raw_rows.append(row)
@@ -138,7 +139,7 @@ async def ingest_dataset(dataset_dir: Path = DEFAULT_DATASET_DIR, force_reindex:
             if chunk_texts:
                 embeddings = embedder.embed_documents(chunk_texts)
                 db_chunks = []
-                for c_idx, (c, emb) in enumerate(zip(chunks, embeddings)):
+                for c_idx, (c, emb) in enumerate(zip(chunks, embeddings, strict=False)):
                     chunk_obj = DocumentChunk(
                         id=uuid.uuid4(),
                         document_id=doc.id,
@@ -163,7 +164,7 @@ async def ingest_dataset(dataset_dir: Path = DEFAULT_DATASET_DIR, force_reindex:
             print(f"   [{i+1}/{len(raw_rows)}] Indexed Doc #{doc_idx}: '{title}' -> {len(chunks)} chunks")
 
         await session.commit()
-        print(f"🎉 Ingestion Complete!")
+        print("🎉 Ingestion Complete!")
         print(f"   Total Documents: {len(raw_rows)}")
         print(f"   Total Chunks Created: {total_chunks}")
         print(f"   Knowledge Base ID: {kb_id}")

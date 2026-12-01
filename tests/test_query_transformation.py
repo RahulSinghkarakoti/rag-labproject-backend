@@ -41,14 +41,14 @@ class DummyProvider(BaseGenerationProvider):
 def test_thread_config_defaults():
     config = ThreadConfig()
     assert config.query_transformation.mode == "none"
-    assert config.query_transformation.query_count == 3
+    assert config.query_transformation.query_count == 2
     assert config.query_transformation.include_original is True
-    assert config.retrieval.top_k == 8
+    assert config.retrieval.top_k == 4
     assert config.retrieval.alpha == 0.5
     assert config.reranking.enabled is True
     assert config.reranking.model == "cross-encoder/ms-marco-MiniLM-L-6-v2"
-    assert config.reranking.top_n == 10
-    assert config.reranking.top_k == 10
+    assert config.reranking.top_n == 4
+    assert config.reranking.top_k == 4
     assert config.reranking.batch_size == 16
     assert config.generation.provider == "groq"
     assert config.generation.llm_model == "gpt-oss-120b"
@@ -323,12 +323,16 @@ async def test_query_pipeline_execution():
     run_mock = MagicMock()
     run_mock.id = uuid4()
     db_mock = AsyncMock()
-    db_mock.scalars.return_value = MagicMock()
-    db_mock.scalars.return_value.all.return_value = []
+    mock_db_res = MagicMock()
+    mock_db_res.all.return_value = []
+    mock_db_res.first.return_value = None
+    db_mock.scalars.return_value = mock_db_res
+    db_mock.execute.return_value = mock_db_res
 
     pipeline = QueryPipeline(
         db=db_mock,
         config={
+            "auto_route": False,
             "query_transformation": {"mode": "rewrite", "include_original": True},
             "generation": {"model": "gpt-oss-120b"},
         },

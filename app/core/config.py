@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     THREAD_SUMMARY_PROVIDER: str = ""
     THREAD_SUMMARY_MODEL: str = ""
 
+    # Logging Configuration
+    LOG_LEVEL: str = "INFO"
+    LOG_DIR: str = "logs"
+    LOG_FILE_MAX_BYTES: int = 10 * 1024 * 1024  # 10 MB
+    LOG_FILE_BACKUP_COUNT: int = 5
+    LOG_ENABLE_CONSOLE_COLORS: bool = True
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

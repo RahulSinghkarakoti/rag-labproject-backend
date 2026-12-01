@@ -204,6 +204,11 @@ class DocumentService:
                 detail="Document not found",
             )
 
+        # Signal cancellation immediately to any running or queued ingestion worker
+        from app.core.cancellation import cancellation_manager
+
+        await cancellation_manager.cancel_document(document_id)
+
         if document.storage_path:
             file_path = Path(document.storage_path).resolve()
             upload_root = UPLOAD_DIR.resolve()

@@ -7,8 +7,11 @@ the generation model selected by the user in thread configs (or .env override).
 import logging
 from typing import Any
 
+from langchain_core.prompts import PromptTemplate
+
 from app.core.config import settings
 from app.rag.generation.base import BaseGenerationProvider
+from app.rag.query.base import execute_prompt_chain
 
 logger = logging.getLogger(__name__)
 
@@ -92,71 +95,31 @@ class ThreadSummarizer:
             else "Existing conversation summary: None (start of conversation)."
         )
 
-        prompt = SUMMARIZER_PROMPT_TEMPLATE.format(
-            max_tokens=self.max_tokens,
-            existing_summary_section=existing_section,
-            dialogue_turns=dialogue_text,
-        )
+        prompt_template = PromptTemplate.from_template(SUMMARIZER_PROMPT_TEMPLATE)
+        inputs = {
+            "max_tokens": self.max_tokens,
+            "existing_summary_section": existing_section,
+            "dialogue_turns": dialogue_text,
+        }
 
-        import time
-        from app.rag.memory.context import estimate_context_tokens
-
-        start = time.monotonic()
         try:
-            summary = await self.provider.ainvoke(prompt)
+            summary = await execute_prompt_chain(
+                prompt=prompt_template,
+                inputs=inputs,
+                provider=self.provider,
+                run_manager=run_manager,
+                stage_info={"stage": "memory_summarizer", "turn_count": len(turns)},
+            )
             clean_summary = summary.strip()
-            elapsed_ms = int((time.monotonic() - start) * 1000)
             logger.info(
                 "[ThreadSummarizer] Successfully generated rolling summary (%d chars)",
                 len(clean_summary),
             )
-            if run_manager and hasattr(run_manager, "record_model_call"):
-                in_tokens = estimate_context_tokens(prompt)
-                out_tokens = estimate_context_tokens(clean_summary)
-                try:
-                    await run_manager.record_model_call(
-                        provider=getattr(self.provider, "provider_name", "unknown"),
-                        model=getattr(getattr(self.provider, "config", None), "model", "unknown"),
-                        request={
-                            "stage": "memory_summarizer",
-                            "prompt": prompt,
-                            "turn_count": len(turns),
-                        },
-                        response={"content": clean_summary},
-                        input_tokens=in_tokens,
-                        output_tokens=out_tokens,
-                        total_tokens=in_tokens + out_tokens,
-                        latency_ms=elapsed_ms,
-                        status="completed",
-                    )
-                except Exception as rec_exc:
-                    logger.warning("[ThreadSummarizer] Failed to record model call: %s", rec_exc)
             return clean_summary
-        except Exception as exc:
-            elapsed_ms = int((time.monotonic() - start) * 1000)
-            if run_manager and hasattr(run_manager, "record_model_call"):
-                in_tokens = estimate_context_tokens(prompt)
-                try:
-                    await run_manager.record_model_call(
-                        provider=getattr(self.provider, "provider_name", "unknown"),
-                        model=getattr(getattr(self.provider, "config", None), "model", "unknown"),
-                        request={
-                            "stage": "memory_summarizer",
-                            "prompt": prompt,
-                            "turn_count": len(turns),
-                        },
-                        response=None,
-                        input_tokens=in_tokens,
-                        output_tokens=0,
-                        total_tokens=in_tokens,
-                        latency_ms=elapsed_ms,
-                        status="failed",
-                        error={"message": str(exc)},
-                    )
-                except Exception as rec_exc:
-                    logger.warning("[ThreadSummarizer] Failed to record model call: %s", rec_exc)
+        except Exception:
             logger.warning(
                 "[ThreadSummarizer] Failed to summarize dialogue turns, keeping existing summary",
                 exc_info=True,
             )
             return existing_summary or ""
+

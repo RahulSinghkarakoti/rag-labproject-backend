@@ -1,3 +1,4 @@
+import logging
 import uuid
 from typing import Any
 
@@ -8,6 +9,8 @@ from sqlalchemy.orm import joinedload
 from app.models.document import Document, DocumentChunk
 from app.models.knowledge_base import KnowledgeBase
 from app.rag.vectorstore.base import BaseVectorStore
+
+logger = logging.getLogger(__name__)
 
 
 class PgVectorStore(BaseVectorStore):
@@ -35,6 +38,16 @@ class PgVectorStore(BaseVectorStore):
             )
 
         document_uuid = uuid.UUID(str(document_id))
+
+        # Check that the parent document still exists before inserting chunks
+        stmt = select(Document.id).where(Document.id == document_uuid)
+        doc_exists = await self.db.scalar(stmt)
+        if not doc_exists:
+            from app.rag.pipeline.ingestion import IngestionCancelledException
+
+            raise IngestionCancelledException(
+                f"Parent document {document_id} was deleted before chunks could be saved."
+            )
 
         chunks = []
 
@@ -76,13 +89,39 @@ class PgVectorStore(BaseVectorStore):
 
             if len(chunks) >= batch_size:
                 self.db.add_all(chunks)
-                await self.db.flush()
+                try:
+                    await self.db.flush()
+                except Exception as exc:
+                    stmt = select(Document.id).where(Document.id == document_uuid)
+                    doc_still_exists = await self.db.scalar(stmt)
+                    if not doc_still_exists:
+                        from app.rag.pipeline.ingestion import IngestionCancelledException
+
+                        raise IngestionCancelledException(
+                            f"Parent document {document_id} was deleted during chunk insertion."
+                        ) from exc
+                    raise
                 chunks = []
 
         if chunks:
             self.db.add_all(chunks)
-            await self.db.flush()
-        print(f"[PgVectorStore] Added {len(documents)} chunks for document {document_id}")
+            try:
+                await self.db.flush()
+            except Exception as exc:
+                stmt = select(Document.id).where(Document.id == document_uuid)
+                doc_still_exists = await self.db.scalar(stmt)
+                if not doc_still_exists:
+                    from app.rag.pipeline.ingestion import IngestionCancelledException
+
+                    raise IngestionCancelledException(
+                        f"Parent document {document_id} was deleted during chunk insertion."
+                    ) from exc
+                raise
+        logger.info(
+            "[PgVectorStore] Added %d chunks for document %s",
+            len(documents),
+            document_id,
+        )
 
     async def similarity_search(
         self,

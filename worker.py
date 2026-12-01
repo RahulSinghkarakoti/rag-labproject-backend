@@ -12,13 +12,15 @@ from app.core.config import settings
 if settings.HF_TOKEN and "HF_TOKEN" not in os.environ:
     os.environ["HF_TOKEN"] = settings.HF_TOKEN
 from app.core.lifespan import resolve_preload_models
+from app.core.logging import setup_logging
 from app.core.model_config import SUPPORTED_EMBEDDING_MODELS, SUPPORTED_RERANKING_MODELS
 from app.rag.embeddings import preload_embedding_models
 from app.rag.model_registry import ModelRegistry
 from app.rag.reranking import preload_reranking_models
 from app.workers import ingest_document
 
-logger = logging.getLogger(__name__)
+setup_logging()
+logger = logging.getLogger("worker")
 
 
 async def startup(ctx):
@@ -36,22 +38,22 @@ async def startup(ctx):
     )
 
     if embedding_models:
-        print(f"[Worker] Preloading embedding models: {embedding_models}", flush=True)
+        logger.info("[Worker] Preloading embedding models: %s", embedding_models)
         preload_embedding_models(embedding_models)
     else:
-        print("[Worker] Skipping embedding model preload (deferred to lazy loading).", flush=True)
+        logger.info("[Worker] Skipping embedding model preload (deferred to lazy loading).")
 
     if reranking_models:
-        print(f"[Worker] Preloading reranking models: {reranking_models}", flush=True)
+        logger.info("[Worker] Preloading reranking models: %s", reranking_models)
         preload_reranking_models(reranking_models)
     else:
-        print("[Worker] Skipping reranking model preload (deferred to lazy loading).", flush=True)
+        logger.info("[Worker] Skipping reranking model preload (deferred to lazy loading).")
 
-    print("[Worker] Ready.", flush=True)
+    logger.info("[Worker] Ready.")
 
 
 async def shutdown(ctx):
-    print("[Worker] Shutting down...", flush=True)
+    logger.info("[Worker] Shutting down...")
 
 
 # ARQ Worker Settings

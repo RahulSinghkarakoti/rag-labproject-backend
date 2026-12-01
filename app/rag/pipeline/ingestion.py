@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from langchain_core.documents import Document
@@ -8,6 +9,11 @@ from app.rag.chunking import RecursiveChunker
 from app.rag.embeddings import SentenceTransformerEmbedder
 from app.rag.loaders import LoaderFactory
 from app.rag.vectorstore import PgVectorStore
+
+
+class IngestionCancelledException(Exception):
+    """Raised when document ingestion is cancelled mid-flight."""
+    pass
 
 
 class IngestionPipeline:
@@ -25,6 +31,7 @@ class IngestionPipeline:
         document_id: str | None = None,
         metadata: dict | None = None,
         sse_channel: str = "ingestion_channel",
+        is_cancelled: Callable[[], Awaitable[bool]] | None = None,
     ):
         self.loader_factory = loader_factory or LoaderFactory()
         self.chunker = chunker or RecursiveChunker()
@@ -34,12 +41,26 @@ class IngestionPipeline:
         self.document_id = document_id
         self.metadata = metadata or {}
         self.sse_channel = sse_channel
+        self.is_cancelled = is_cancelled
 
+    async def _check_cancellation(self, step_name: str) -> None:
+        if self.is_cancelled and await self.is_cancelled():
+            raise IngestionCancelledException(
+                f"Document {self.document_id} ingestion cancelled at step: {step_name}"
+            )
 
     async def process(
         self,
         file_path: str | Path,
     ) -> list[Document]:
+
+        await self._check_cancellation("pre-load")
+
+        target_file = Path(file_path)
+        if not target_file.exists():
+            raise IngestionCancelledException(
+                f"Document file {file_path} not found (likely deleted during ingestion)"
+            )
 
         # 1. Load
         await sendSSE(data={
@@ -59,6 +80,9 @@ class IngestionPipeline:
                     "file_path": str(file_path),
                     "document_count": len(documents)
                 }, event="ingestion_status", channel=self.sse_channel)
+
+        await self._check_cancellation("pre-chunking")
+
         # 2. Chunk
         await sendSSE(data={
                     "document_id": self.document_id,
@@ -75,6 +99,8 @@ class IngestionPipeline:
                     "chunk_count": len(chunks)
                 }, event="ingestion_status", channel=self.sse_channel)
 
+        await self._check_cancellation("pre-embedding")
+
         # 3. Embed
         await sendSSE(data={
                     "document_id": self.document_id,
@@ -85,6 +111,7 @@ class IngestionPipeline:
         embeddings = []
         batch_size = 16
         for start in range(0, len(chunks), batch_size):
+            await self._check_cancellation(f"embedding-batch-{start}")
             batch = chunks[start : start + batch_size]
             batch_embeddings = await asyncio.to_thread(
                 self.embedder.embed_documents,
@@ -107,6 +134,9 @@ class IngestionPipeline:
                     "file_path": str(file_path),
                     "embedding_count": len(embeddings)
                 }, event="ingestion_status", channel=self.sse_channel)
+
+        await self._check_cancellation("pre-storing")
+
         # 4. Store
         await sendSSE(data={
                     "document_id": self.document_id,

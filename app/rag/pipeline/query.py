@@ -28,8 +28,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cancellation import cancellation_manager
+from app.database.database import AsyncSessionLocal
+from app.models.document import Document
 from app.models.knowledge_base import KnowledgeBase
 from app.models.message import Message
+from app.models.pipeline import PipelineVersion
 from app.models.run import Run
 from app.models.thread import Thread
 from app.models.thread_knowledge_base import thread_knowledge_bases
@@ -44,6 +47,11 @@ from app.rag.memory.manager import MemoryManager
 from app.rag.pipeline.context import PipelineContext
 from app.rag.pipeline.executor import PipelineStepExecutor, serialize_step
 from app.rag.pipeline.schemas import PipelineState
+from app.rag.query.router import (
+    AdaptiveQueryRouter,
+    DocumentContextSummary,
+    RoutingDecision,
+)
 from app.rag.query.transformer import transform_query
 from app.rag.reranking import rerank_documents
 from app.rag.retrieval.workflow import RetrievalWorkflow
@@ -114,8 +122,28 @@ class QueryPipeline:
             model_name=self.model_name,
         )
         self.executor = PipelineStepExecutor(self._pipeline_context, run_manager=self.run_manager)
+        self._rerank_semaphore = asyncio.Semaphore(2)
 
         self._log_stage("pipeline", "waiting")
+
+    async def _get_thread_knowledge_bases(self) -> list[KnowledgeBase]:
+        """Fetch knowledge bases associated with this thread once to cache across subqueries."""
+        if not self.thread or not getattr(self.thread, "id", None):
+            return []
+        try:
+            return (
+                await self.db.scalars(
+                    select(KnowledgeBase)
+                    .join(
+                        thread_knowledge_bases,
+                        thread_knowledge_bases.c.knowledge_base_id == KnowledgeBase.id,
+                    )
+                    .where(thread_knowledge_bases.c.thread_id == self.thread.id)
+                )
+            ).all()
+        except Exception as exc:
+            logger.warning("[QueryPipeline] Failed to fetch thread knowledge bases: %s", exc)
+            return []
 
     # ------------------------------------------------------------------
     # Internal logging helper (kept for backwards compat with log parsers)
@@ -375,8 +403,118 @@ class QueryPipeline:
                     yield {"type": event_type, "step": step_data}
         self._check_cancellation()
 
+        # 1.5. AI Auto-Pipeline Routing (Adaptive RAG)
+        if getattr(self.thread_config, "auto_route", False):
+            docs_summary: list[DocumentContextSummary] = []
+            if self.thread and getattr(self.thread, "id", None):
+                try:
+                    kb_ids = (
+                        await self.db.scalars(
+                            select(thread_knowledge_bases.c.knowledge_base_id).where(
+                                thread_knowledge_bases.c.thread_id == self.thread.id
+                            )
+                        )
+                    ).all()
+                    if kb_ids:
+                        docs = (
+                            await self.db.scalars(
+                                select(Document).where(Document.knowledge_base_id.in_(kb_ids))
+                            )
+                        ).all()
+                        docs_summary = [
+                            DocumentContextSummary(
+                                name=doc.name,
+                                mime_type=doc.mime_type,
+                                size_bytes=doc.size_bytes,
+                                status=doc.status,
+                            )
+                            for doc in docs
+                        ]
+                except Exception as exc:
+                    logger.warning("[QueryPipeline] Failed to fetch documents for auto routing: %s", exc)
+
+            routed_config = self.thread_config
+            routing_decision: RoutingDecision | None = None
+
+            async def _do_route() -> tuple[ThreadConfig, RoutingDecision]:
+                return await AdaptiveQueryRouter.route(
+                    query=self.message.content,
+                    documents=docs_summary,
+                    memory=memory,
+                    base_config=self.thread_config,
+                    provider=self.provider,
+                    run_manager=self.run_manager,
+                )
+
+            async for event_type, step_data, result in self.executor.run_step_stream(
+                "routing",
+                _do_route(),
+                input_data={
+                    "query": self.message.content,
+                    "document_count": len(docs_summary),
+                    "documents": [d.name for d in docs_summary[:5]],
+                },
+                config={"auto_route": True},
+            ):
+                if event_type == "step_start":
+                    if self.run_manager and step_data:
+                        yield {"type": "step_start", "step": step_data}
+                elif event_type == "step_complete":
+                    if result and isinstance(result, tuple) and len(result) == 2:
+                        routed_config, routing_decision = result
+                    if self.run_manager and step_data:
+                        yield {"type": "step_complete", "step": step_data}
+                elif event_type in ("step_failed", "step_cancelled"):
+                    if self.run_manager and step_data:
+                        yield {"type": event_type, "step": step_data}
+
+            self._check_cancellation()
+
+            if routed_config:
+                self.thread_config = routed_config
+                new_version_num = 1
+                if self.thread and getattr(self.thread, "pipeline_id", None):
+                    try:
+                        latest = await self.db.scalar(
+                            select(PipelineVersion)
+                            .where(PipelineVersion.pipeline_id == self.thread.pipeline_id)
+                            .order_by(PipelineVersion.version.desc())
+                        )
+                        new_version_num = (latest.version + 1) if latest else 1
+                        new_ver = PipelineVersion(
+                            version=new_version_num,
+                            config=routed_config.model_dump(),
+                            pipeline_id=self.thread.pipeline_id,
+                        )
+                        add_res = self.db.add(new_ver)
+                        if asyncio.iscoroutine(add_res):
+                            await add_res
+                        await self.db.flush()
+                        self.thread.pipeline_version_id = new_ver.id
+                        if self.run:
+                            self.run.pipeline_version_id = new_ver.id
+                        current_meta = dict(self.thread.metadata_ or {})
+                        current_meta.update(routed_config.model_dump())
+                        self.thread.metadata_ = current_meta
+                        await self.db.commit()
+                    except Exception as e_ver:
+                        logger.warning("[QueryPipeline] Failed to persist pipeline version: %s", e_ver)
+                        await self.db.rollback()
+
+                yield {
+                    "type": "config_updated",
+                    "config": routed_config.model_dump(),
+                    "pipeline_version": new_version_num,
+                    "reasoning": (
+                        routing_decision.reasoning
+                        if routing_decision
+                        else "AI auto-routed configuration"
+                    ),
+                }
+
         # 2. Query Transformation — expand / rewrite / hyde / passthrough
         transformed_queries: list[str] = []
+        transformation_step_id: Any | None = None
         async for event_type, step_data, result in self.executor.run_step_stream(
             "transformation",
             self._process_query(self.message.content, memory),
@@ -388,6 +526,8 @@ class QueryPipeline:
                     yield {"type": "step_start", "step": step_data}
             elif event_type == "step_complete":
                 transformed_queries = result or []
+                if step_data and isinstance(step_data, dict):
+                    transformation_step_id = step_data.get("id")
                 if self.run_manager and step_data:
                     yield {"type": "step_complete", "step": step_data}
             elif event_type in ("step_failed", "step_cancelled"):
@@ -395,45 +535,187 @@ class QueryPipeline:
                     yield {"type": event_type, "step": step_data}
         self._check_cancellation()
 
-        # 3. Retrieval — dense / sparse / hybrid / mmr across knowledge bases
-        retrieved_documents = []
-        async for event_type, step_data, result in self.executor.run_step_stream(
-            "retrieval",
-            self._retrieve(transformed_queries),
-            input_data={"queries": transformed_queries},
-            config=self.thread_config.retrieval.model_dump(),
-        ):
-            if event_type == "step_start":
-                if self.run_manager and step_data:
-                    yield {"type": "step_start", "step": step_data}
-            elif event_type == "step_complete":
-                retrieved_documents = result or []
-                if self.run_manager and step_data:
-                    yield {"type": "step_complete", "step": step_data}
-            elif event_type in ("step_failed", "step_cancelled"):
-                if self.run_manager and step_data:
-                    yield {"type": event_type, "step": step_data}
-        self._check_cancellation()
+        if not transformed_queries:
+            transformed_queries = [self.message.content]
 
-        # 4. Reranking — cross-encoder reranking (skipped when disabled)
-        reranked_documents = []
-        async for event_type, step_data, result in self.executor.run_step_stream(
-            "reranking",
-            self._rerank(transformed_queries, retrieved_documents),
-            input_data={"queries": transformed_queries, "document_count": len(retrieved_documents)},
-            config=self.thread_config.reranking.model_dump() if self.thread_config.reranking.enabled else None,
-        ):
-            if event_type == "step_start":
-                if self.run_manager and step_data:
-                    yield {"type": "step_start", "step": step_data}
-            elif event_type == "step_complete":
-                reranked_documents = result or []
-                if self.run_manager and step_data:
-                    yield {"type": "step_complete", "step": step_data}
-            elif event_type in ("step_failed", "step_cancelled"):
-                if self.run_manager and step_data:
-                    yield {"type": event_type, "step": step_data}
-        self._check_cancellation()
+        # 3. Retrieval & Reranking: Branch based on single-query vs. multi-subquery
+        retrieved_documents: list[Any] = []
+        reranked_documents: list[Any] = []
+
+        if len(transformed_queries) > 1:
+            mode = self.thread_config.query_transformation.mode
+            total_subqueries = len(transformed_queries)
+
+            # Pre-fetch knowledge bases ONCE for all subquery workers to save DB roundtrips
+            cached_kbs = await self._get_thread_knowledge_bases()
+
+            event_queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue()
+            results_holder: dict[int, tuple[list[Any], list[Any]]] = {}
+
+            async def _do_retrieve(q: str):
+                try:
+                    return await self._retrieve(
+                        [q],
+                        knowledge_bases=cached_kbs,
+                        use_isolated_session=True,
+                    )
+                except TypeError:
+                    return await self._retrieve([q])
+
+            async def run_subquery_worker(idx: int, sub_q: str):
+                self._check_cancellation()
+                sub_retrieved: list[Any] = []
+                async for event_type, step_data, result in self.executor.run_step_stream(
+                    "retrieval",
+                    _do_retrieve(sub_q),
+                    input_data={
+                        "query": sub_q,
+                        "subquery_index": idx + 1,
+                        "total_subqueries": total_subqueries,
+                        "mode": mode,
+                    },
+                    config=self.thread_config.retrieval.model_dump(),
+                    parent_step_id=transformation_step_id,
+                ):
+                    if self.run_manager and step_data:
+                        await event_queue.put((event_type, step_data))
+                    if event_type == "step_complete":
+                        sub_retrieved = result or []
+                    elif event_type in ("step_failed", "step_cancelled"):
+                        pass
+
+                self._check_cancellation()
+
+                # For sub_queries, perform isolated reranking per subquery against its own sub_q
+                if self.thread_config.reranking.enabled and mode == "sub_queries":
+                    sub_reranked: list[Any] = []
+                    async for event_type, step_data, result in self.executor.run_step_stream(
+                        "reranking",
+                        self._rerank([sub_q], sub_retrieved, target_query=sub_q),
+                        input_data={
+                            "query": sub_q,
+                            "subquery_index": idx + 1,
+                            "total_subqueries": total_subqueries,
+                            "document_count": len(sub_retrieved),
+                        },
+                        config=self.thread_config.reranking.model_dump(),
+                        parent_step_id=transformation_step_id,
+                    ):
+                        if self.run_manager and step_data:
+                            await event_queue.put((event_type, step_data))
+                        if event_type == "step_complete":
+                            sub_reranked = result or []
+                        elif event_type in ("step_failed", "step_cancelled"):
+                            pass
+                    results_holder[idx] = (sub_retrieved, sub_reranked)
+                else:
+                    results_holder[idx] = (sub_retrieved, sub_retrieved)
+
+            worker_tasks = [
+                asyncio.create_task(run_subquery_worker(idx, sub_q))
+                for idx, sub_q in enumerate(transformed_queries)
+            ]
+
+            async def monitor_workers():
+                try:
+                    await asyncio.gather(*worker_tasks)
+                except Exception as exc:
+                    await event_queue.put(("error", exc))
+                finally:
+                    await event_queue.put(None)
+
+            monitor_task = asyncio.create_task(monitor_workers())
+
+            try:
+                while True:
+                    item = await event_queue.get()
+                    if item is None:
+                        break
+                    event_type, payload = item
+                    if event_type == "error":
+                        raise payload
+                    yield {"type": event_type, "step": payload}
+            except (asyncio.CancelledError, GeneratorExit):
+                for t in worker_tasks:
+                    t.cancel()
+                monitor_task.cancel()
+                raise
+
+            await monitor_task
+
+            # Deterministic reconstruction of pools in original query order for fair fusion
+            subquery_pools: list[list[Any]] = []
+            for idx in range(total_subqueries):
+                sub_retr, pool_item = results_holder.get(idx, ([], []))
+                retrieved_documents.extend(sub_retr)
+                subquery_pools.append(pool_item)
+
+            self._check_cancellation()
+
+            # 4. Candidate Fusion step
+            fusion_result: dict[str, Any] = {}
+            async for event_type, step_data, result in self.executor.run_step_stream(
+                "fusion",
+                self._fuse_subquery_results(subquery_pools, mode, transformed_queries),
+                input_data={
+                    "mode": mode,
+                    "subquery_count": total_subqueries,
+                    "queries": transformed_queries,
+                },
+                config={"mode": mode, "top_n": self.thread_config.reranking.top_n},
+                parent_step_id=transformation_step_id,
+            ):
+                if event_type == "step_start":
+                    if self.run_manager and step_data:
+                        yield {"type": "step_start", "step": step_data}
+                elif event_type == "step_complete":
+                    fusion_result = result or {}
+                    if self.run_manager and step_data:
+                        yield {"type": "step_complete", "step": step_data}
+                elif event_type in ("step_failed", "step_cancelled"):
+                    if self.run_manager and step_data:
+                        yield {"type": event_type, "step": step_data}
+
+            reranked_documents = fusion_result.get("fused_documents", [])
+            self._check_cancellation()
+
+        else:
+            # Single-query path: fast 1-to-1 retrieval and rerank
+            async for event_type, step_data, result in self.executor.run_step_stream(
+                "retrieval",
+                self._retrieve(transformed_queries),
+                input_data={"queries": transformed_queries},
+                config=self.thread_config.retrieval.model_dump(),
+            ):
+                if event_type == "step_start":
+                    if self.run_manager and step_data:
+                        yield {"type": "step_start", "step": step_data}
+                elif event_type == "step_complete":
+                    retrieved_documents = result or []
+                    if self.run_manager and step_data:
+                        yield {"type": "step_complete", "step": step_data}
+                elif event_type in ("step_failed", "step_cancelled"):
+                    if self.run_manager and step_data:
+                        yield {"type": event_type, "step": step_data}
+            self._check_cancellation()
+
+            async for event_type, step_data, result in self.executor.run_step_stream(
+                "reranking",
+                self._rerank(transformed_queries, retrieved_documents),
+                input_data={"queries": transformed_queries, "document_count": len(retrieved_documents)},
+                config=self.thread_config.reranking.model_dump() if self.thread_config.reranking.enabled else None,
+            ):
+                if event_type == "step_start":
+                    if self.run_manager and step_data:
+                        yield {"type": "step_start", "step": step_data}
+                elif event_type == "step_complete":
+                    reranked_documents = result or []
+                    if self.run_manager and step_data:
+                        yield {"type": "step_complete", "step": step_data}
+                elif event_type in ("step_failed", "step_cancelled"):
+                    if self.run_manager and step_data:
+                        yield {"type": event_type, "step": step_data}
+            self._check_cancellation()
 
         # 5. Context assembly — build the prompt context block
         context = build_rag_context(transformed_queries, reranked_documents, memory, summary=summary)
@@ -522,7 +804,12 @@ class QueryPipeline:
             run_manager=self.run_manager,
         )
 
-    async def _retrieve(self, queries: list[str]):
+    async def _retrieve(
+        self,
+        queries: list[str],
+        knowledge_bases: list[Any] | None = None,
+        use_isolated_session: bool = False,
+    ):
         """
         Run configured retrieval across all knowledge bases attached to the thread.
 
@@ -530,16 +817,8 @@ class QueryPipeline:
         ``ThreadConfig.retrieval``.  Top-k is expanded when reranking is
         enabled so the reranker has enough candidates to work with.
         """
-        knowledge_bases = (
-            await self.db.scalars(
-                select(KnowledgeBase)
-                .join(
-                    thread_knowledge_bases,
-                    thread_knowledge_bases.c.knowledge_base_id == KnowledgeBase.id,
-                )
-                .where(thread_knowledge_bases.c.thread_id == self.thread.id)
-            )
-        ).all()
+        if knowledge_bases is None:
+            knowledge_bases = await self._get_thread_knowledge_bases()
 
         if not knowledge_bases:
             return []
@@ -565,11 +844,20 @@ class QueryPipeline:
                 }
             )
 
-        results = await self.retrieval_workflow.retrieve(
-            queries,
-            knowledge_bases,
-            retrieval_config,
-        )
+        if use_isolated_session and isinstance(self.db, AsyncSession):
+            async with AsyncSessionLocal() as session:
+                workflow = RetrievalWorkflow(PgVectorStore(session))
+                results = await workflow.retrieve(
+                    queries,
+                    knowledge_bases,
+                    retrieval_config,
+                )
+        else:
+            results = await self.retrieval_workflow.retrieve(
+                queries,
+                knowledge_bases,
+                retrieval_config,
+            )
 
         if self.run_manager:
             await self.run_manager.record_retrieval(
@@ -581,15 +869,18 @@ class QueryPipeline:
 
         return results
 
-    async def _rerank(self, queries: list[str], documents):
+    async def _rerank(
+        self,
+        queries: list[str],
+        documents,
+        target_query: str | None = None,
+    ):
         """
         Rerank retrieved candidates when reranking is enabled in the pipeline config.
 
-        In standard real-world multi-query RAG systems, candidate documents retrieved
-        across multiple transformed queries are scored against the primary user
-        query anchor (self.message.content), which represents the authentic ground-truth
-        intent. This avoids Cartesian latency explosion while ensuring highest
-        fidelity ranking.
+        When target_query is specified (e.g. in sub_queries decomposition), candidates
+        are scored against that specific subquery to avoid entity score dilution.
+        Otherwise, candidates are scored against the primary user query anchor.
         """
         config = self.thread_config.reranking
         if not config.enabled or not documents:
@@ -597,15 +888,126 @@ class QueryPipeline:
         if not config.return_documents:
             config = config.model_copy(update={"return_documents": True})
 
-        anchor_query = self.message.content.strip() if getattr(self.message, "content", None) else ""
-        rerank_queries = [anchor_query] if anchor_query else (queries or [""])
+        if target_query and target_query.strip():
+            rerank_queries = [target_query.strip()]
+        else:
+            anchor_query = self.message.content.strip() if getattr(self.message, "content", None) else ""
+            rerank_queries = [anchor_query] if anchor_query else (queries or [""])
 
-        results = await asyncio.to_thread(rerank_documents, rerank_queries, documents, config)
+        async with self._rerank_semaphore:
+            results = await asyncio.to_thread(rerank_documents, rerank_queries, documents, config)
 
         if self.run_manager:
             await self.run_manager.record_rerank(results)
 
         return results
+
+    async def _fuse_subquery_results(
+        self,
+        subquery_pools: list[list[Any]],
+        mode: str,
+        transformed_queries: list[str],
+    ) -> dict[str, Any]:
+        """
+        Fuse candidate pools from multiple subqueries into an optimal, non-starved
+        candidate set for prompt context assembly.
+        """
+        if not subquery_pools or not any(subquery_pools):
+            return {"fused_documents": [], "fusion_method": "none", "per_subquery_counts": []}
+
+        # Target quota for final prompt context (learning-friendly default <= 4-6 chunks)
+        target_k = max(
+            4,
+            self.thread_config.reranking.top_n
+            if self.thread_config.reranking.enabled
+            else self.thread_config.retrieval.top_k,
+        )
+
+        if mode == "sub_queries":
+            # Fair Round-Robin Interleaving across orthogonal subqueries
+            fused_docs: list[Any] = []
+            seen_ids: set[str] = set()
+            ptrs = [0] * len(subquery_pools)
+            has_more = True
+
+            while has_more and len(fused_docs) < target_k:
+                has_more = False
+                for i, pool in enumerate(subquery_pools):
+                    while ptrs[i] < len(pool):
+                        doc = pool[ptrs[i]]
+                        ptrs[i] += 1
+                        doc_id = str(getattr(doc, "id", None) or getattr(doc, "content", ""))
+                        if doc_id not in seen_ids:
+                            seen_ids.add(doc_id)
+                            fused_docs.append(doc)
+                            has_more = True
+                            break
+                        has_more = True
+                    if len(fused_docs) >= target_k:
+                        break
+
+            return {
+                "fused_documents": fused_docs,
+                "fusion_method": "round_robin_interleaving",
+                "per_subquery_counts": [len(p) for p in subquery_pools],
+            }
+
+        elif mode == "multi_query":
+            # Reciprocal Rank Fusion (RRF) for consensus across paraphrases
+            rrf_scores: dict[str, float] = {}
+            doc_map: dict[str, Any] = {}
+
+            for pool in subquery_pools:
+                for rank, doc in enumerate(pool, start=1):
+                    doc_id = str(getattr(doc, "id", None) or getattr(doc, "content", ""))
+                    rrf_scores[doc_id] = rrf_scores.get(doc_id, 0.0) + (1.0 / (60.0 + rank))
+                    if doc_id not in doc_map:
+                        doc_map[doc_id] = doc
+
+            # Sort by RRF score descending
+            sorted_doc_ids = sorted(rrf_scores.keys(), key=lambda d_id: rrf_scores[d_id], reverse=True)
+            consensus_docs = [doc_map[d_id] for d_id in sorted_doc_ids[:target_k * 2]]
+
+            # If reranking is enabled, cross-encoder score consensus against primary user query
+            if self.thread_config.reranking.enabled and consensus_docs:
+                final_fused = await self._rerank(transformed_queries, consensus_docs)
+                final_fused = final_fused[:target_k]
+            else:
+                final_fused = consensus_docs[:target_k]
+
+            return {
+                "fused_documents": final_fused,
+                "fusion_method": "reciprocal_rank_fusion",
+                "per_subquery_counts": [len(p) for p in subquery_pools],
+            }
+
+        else:
+            # Fallback for step_back or other multi-query variations:
+            fused_docs = []
+            seen_ids = set()
+            ptrs = [0] * len(subquery_pools)
+            has_more = True
+            while has_more and len(fused_docs) < target_k:
+                has_more = False
+                for i, pool in enumerate(subquery_pools):
+                    while ptrs[i] < len(pool):
+                        doc = pool[ptrs[i]]
+                        ptrs[i] += 1
+                        doc_id = str(getattr(doc, "id", None) or getattr(doc, "content", ""))
+                        if doc_id not in seen_ids:
+                            seen_ids.add(doc_id)
+                            fused_docs.append(doc)
+                            has_more = True
+                            break
+                        has_more = True
+                    if len(fused_docs) >= target_k:
+                        break
+
+            return {
+                "fused_documents": fused_docs,
+                "fusion_method": "round_robin_interleaving",
+                "per_subquery_counts": [len(p) for p in subquery_pools],
+            }
 
     async def _generate_stream(self, query: str, context: str):
         """
