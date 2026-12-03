@@ -18,6 +18,14 @@ class DocumentChunkResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class PaginatedDocumentChunksResponse(BaseModel):
+    items: list[DocumentChunkResponse]
+    total: int
+    offset: int
+    limit: int
+    has_more: bool
+
+
 class DocumentResponse(BaseModel):
     id: UUID
     knowledge_base_id: UUID

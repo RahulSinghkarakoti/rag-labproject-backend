@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 import anyio
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis import get_redis_pool
@@ -227,20 +227,39 @@ class DocumentService:
         kb_id: UUID,
         document_id: UUID,
         user_id: int,
-        limit: int = 100,
+        limit: int = 20,
         offset: int = 0,
-    ) -> list[DocumentChunk]:
-        """Fetch chunks for a specific document in an owned knowledge base."""
+        search: str | None = None,
+    ) -> tuple[list[DocumentChunk], int]:
+        """Fetch paginated chunks and total matching count for a specific document."""
         await self.get_document(project_id, kb_id, document_id, user_id)
+
+        conditions = [DocumentChunk.document_id == document_id]
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            conditions.append(
+                or_(
+                    DocumentChunk.content.ilike(term),
+                    DocumentChunk.section.ilike(term),
+                )
+            )
+
+        count_stmt = (
+            select(func.count())
+            .select_from(DocumentChunk)
+            .where(*conditions)
+        )
+        total = (await self.db.execute(count_stmt)).scalar() or 0
+
         stmt = (
             select(DocumentChunk)
-            .where(DocumentChunk.document_id == document_id)
+            .where(*conditions)
             .order_by(DocumentChunk.chunk_index.asc())
             .limit(limit)
             .offset(offset)
         )
         result = await self.db.execute(stmt)
-        return list(result.scalars().all())
+        return list(result.scalars().all()), total
 
     async def reprocess_document(
         self,
