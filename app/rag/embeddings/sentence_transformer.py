@@ -63,8 +63,10 @@ class SentenceTransformerEmbedder(BaseEmbedder):
 
         embeddings = self.model.encode(
             texts,
+            batch_size=min(len(texts), 64),
             convert_to_numpy=True,
             normalize_embeddings=True,
+            show_progress_bar=False,
         )
 
         return embeddings.tolist()

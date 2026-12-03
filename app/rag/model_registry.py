@@ -15,9 +15,16 @@ class ModelRegistry:
         with cls._lock:
             if model_name not in cls.embedding_models:
                 if loader is None:
+                    import os
+
+                    import torch
                     from sentence_transformers import SentenceTransformer
 
                     from app.core.config import settings
+
+                    # Limit PyTorch CPU worker threads to avoid context switching thrashing
+                    cpu_count = os.cpu_count() or 4
+                    torch.set_num_threads(min(4, cpu_count))
 
                     token = getattr(settings, "HF_TOKEN", None)
                     cls.embedding_models[model_name] = SentenceTransformer(model_name, token=token)

@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.cancellation import cancellation_manager
 from app.core.model_config import validate_embedding_model
+from app.core.redis import get_redis_pool
 from app.core.sse import publisher
 from app.database.database import AsyncSessionLocal
 from app.models.document import Document
@@ -25,6 +26,26 @@ async def ingest_document(ctx: dict, document_id: str):
     if await cancellation_manager.check_document_cancelled(document_id):
         logger.info("Document %s was cancelled before worker start; skipping.", document_id)
         return {"document_id": document_id, "status": "cancelled"}
+
+    # Distributed lock to prevent duplicate concurrent ingestion jobs for the same document
+    redis = ctx.get("redis") if isinstance(ctx, dict) else None
+    if redis is None:
+        redis = get_redis_pool()
+
+    lock_key = f"lock:document:ingest:{document_id}"
+    lock_acquired = False
+    if redis is not None:
+        try:
+            acquired = await redis.set(lock_key, "locked", nx=True, ex=900)
+            if not acquired:
+                logger.info(
+                    "Document %s is already being ingested by another worker; skipping duplicate job.",
+                    document_id,
+                )
+                return {"document_id": document_id, "status": "duplicate_skipped"}
+            lock_acquired = True
+        except Exception as lock_err:
+            logger.warning("Failed to acquire ingestion lock for %s: %s", document_id, lock_err)
 
     cancellation_manager.register_document(document_id)
 
@@ -207,3 +228,8 @@ async def ingest_document(ctx: dict, document_id: str):
                 raise
     finally:
         cancellation_manager.unregister_document(document_id)
+        if lock_acquired and redis is not None:
+            try:
+                await redis.delete(lock_key)
+            except Exception as del_err:
+                logger.warning("Failed to release ingestion lock for %s: %s", document_id, del_err)

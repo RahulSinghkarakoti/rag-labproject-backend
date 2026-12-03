@@ -32,6 +32,7 @@ class IngestionPipeline:
         metadata: dict | None = None,
         sse_channel: str = "ingestion_channel",
         is_cancelled: Callable[[], Awaitable[bool]] | None = None,
+        embedding_batch_size: int = 64,
     ):
         self.loader_factory = loader_factory or LoaderFactory()
         self.chunker = chunker or RecursiveChunker()
@@ -42,6 +43,7 @@ class IngestionPipeline:
         self.metadata = metadata or {}
         self.sse_channel = sse_channel
         self.is_cancelled = is_cancelled
+        self.embedding_batch_size = embedding_batch_size
 
     async def _check_cancellation(self, step_name: str) -> None:
         if self.is_cancelled and await self.is_cancelled():
@@ -109,8 +111,11 @@ class IngestionPipeline:
                     "file_path": str(file_path)
                 }, event="ingestion_status", channel=self.sse_channel)
         embeddings = []
-        batch_size = 16
-        for start in range(0, len(chunks), batch_size):
+        batch_size = max(1, getattr(self, "embedding_batch_size", 64))
+        total_chunks = len(chunks)
+        last_reported_count = 0
+
+        for start in range(0, total_chunks, batch_size):
             await self._check_cancellation(f"embedding-batch-{start}")
             batch = chunks[start : start + batch_size]
             batch_embeddings = await asyncio.to_thread(
@@ -118,15 +123,20 @@ class IngestionPipeline:
                 [chunk.page_content for chunk in batch],
             )
             embeddings.extend(batch_embeddings)
-            embedded_count = min(start + batch_size, len(chunks))
-            await sendSSE(data={
-                "document_id": self.document_id,
-                "message": "Document embedding progress",
-                "status": "embedding",
-                "file_path": str(file_path),
-                "embedded_count": embedded_count,
-                "total_chunks": len(chunks),
-            }, event="ingestion_status", channel=self.sse_channel)
+            embedded_count = min(start + batch_size, total_chunks)
+
+            # Throttle SSE to at least 5% progress delta or final batch to minimize Redis I/O
+            progress_delta = (embedded_count - last_reported_count) / max(total_chunks, 1)
+            if embedded_count == total_chunks or progress_delta >= 0.05 or total_chunks <= batch_size:
+                last_reported_count = embedded_count
+                await sendSSE(data={
+                    "document_id": self.document_id,
+                    "message": "Document embedding progress",
+                    "status": "embedding",
+                    "file_path": str(file_path),
+                    "embedded_count": embedded_count,
+                    "total_chunks": total_chunks,
+                }, event="ingestion_status", channel=self.sse_channel)
         await sendSSE(data={
                     "document_id": self.document_id,
                     "message": "Document embedded",
