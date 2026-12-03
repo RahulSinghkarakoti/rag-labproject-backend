@@ -228,15 +228,7 @@ async def delete_pipeline_version(
 
 
 @router.post(
-    "/pipelines/{pipeline_id}/pipeline-versions/prune",
-    response_model=APIResponse[PruneVersionsResponse],
-)
-@router.post(
     "/pipelines/{pipeline_id}/prune-versions",
-    response_model=APIResponse[PruneVersionsResponse],
-)
-@router.delete(
-    "/pipelines/{pipeline_id}/pipeline-versions/unused",
     response_model=APIResponse[PruneVersionsResponse],
 )
 async def prune_pipeline_versions(

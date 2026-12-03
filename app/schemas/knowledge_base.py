@@ -46,6 +46,7 @@ class KnowledgeBaseUpdateRequest(BaseModel):
     description: str | None = None
     chunking_config: ChunkingConfig | None = None
     embedding_config: EmbeddingConfig | None = None
+    reindex_documents: bool = False
     # indexing_config: Optional[IndexingConfig] = None
 
 
@@ -62,3 +63,12 @@ class KnowledgeBaseResponse(BaseModel):
     updated_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class KnowledgeBaseStatsResponse(BaseModel):
+    knowledge_base_id: UUID
+    total_documents: int = 0
+    total_chunks: int = 0
+    total_tokens: int = 0
+    storage_size_bytes: int = 0
+    status_counts: dict[str, int] = Field(default_factory=dict)

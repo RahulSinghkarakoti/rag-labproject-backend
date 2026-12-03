@@ -150,17 +150,30 @@ class KnowledgeBaseService:
                 detail="Knowledge base not found",
             )
 
+        reindex_needed = payload.reindex_documents
+
         if payload.name is not None:
             kb.name = payload.name
         if payload.description is not None:
             kb.description = payload.description
         if payload.chunking_config is not None:
-            kb.chunking_config = payload.chunking_config.model_dump()
+            new_chunking = payload.chunking_config.model_dump()
+            if new_chunking != kb.chunking_config:
+                reindex_needed = True
+            kb.chunking_config = new_chunking
         if payload.embedding_config is not None:
-            kb.embedding_config = payload.embedding_config.model_dump()
+            new_embedding = payload.embedding_config.model_dump()
+            if new_embedding != kb.embedding_config:
+                reindex_needed = True
+            kb.embedding_config = new_embedding
 
         await self.db.commit()
         await self.db.refresh(kb)
+
+        if reindex_needed:
+            from app.services.document_service import DocumentService
+            doc_service = DocumentService(self.db)
+            await doc_service.reindex_knowledge_base(project_id, kb_id, user_id)
 
         count_stmt = select(func.count(Document.id)).where(
             Document.knowledge_base_id == kb.id

@@ -4,12 +4,12 @@ from uuid import UUID, uuid4
 
 import anyio
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis import get_redis_pool
 from app.core.sse import publisher
-from app.models.document import Document
+from app.models.document import Document, DocumentChunk
 from app.models.knowledge_base import KnowledgeBase
 from app.models.project import Project
 from app.models.user import User
@@ -220,3 +220,156 @@ class DocumentService:
 
         await self.db.delete(document)
         await self.db.commit()
+
+    async def get_document_chunks(
+        self,
+        project_id: UUID,
+        kb_id: UUID,
+        document_id: UUID,
+        user_id: int,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[DocumentChunk]:
+        """Fetch chunks for a specific document in an owned knowledge base."""
+        await self.get_document(project_id, kb_id, document_id, user_id)
+        stmt = (
+            select(DocumentChunk)
+            .where(DocumentChunk.document_id == document_id)
+            .order_by(DocumentChunk.chunk_index.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+        result = await self.db.execute(stmt)
+        return list(result.scalars().all())
+
+    async def reprocess_document(
+        self,
+        project_id: UUID,
+        kb_id: UUID,
+        document_id: UUID,
+        user_id: int,
+    ) -> Document:
+        """Re-enqueue ingestion for an existing document using its on-disk storage file."""
+        await self.verify_kb_ownership(project_id, kb_id, user_id)
+        document = await self.get_document(project_id, kb_id, document_id, user_id)
+
+        if not document.storage_path or not Path(document.storage_path).exists():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Original document file not found on disk. Please re-upload.",
+            )
+
+        redis_pool = get_redis_pool()
+        if redis_pool is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Background worker queue is not available",
+            )
+
+        document.status = "queued"
+        await self.db.commit()
+        await self.db.refresh(document)
+
+        user_channel = f"ingestion_channel:{user_id}"
+        await publisher.publish(
+            {
+                "document_id": str(document.id),
+                "knowledge_base_id": str(kb_id),
+                "filename": document.name,
+                "status": "queued",
+                "message": "Document re-queued for ingestion",
+            },
+            event="ingestion_status",
+            channel=user_channel,
+        )
+        await redis_pool.enqueue_job("ingest_document", str(document.id))
+        return document
+
+    async def reindex_knowledge_base(
+        self,
+        project_id: UUID,
+        kb_id: UUID,
+        user_id: int,
+    ) -> dict[str, int]:
+        """Re-enqueue all documents in a knowledge base for re-chunking and re-embedding."""
+        await self.verify_kb_ownership(project_id, kb_id, user_id)
+        documents = await self.get_documents(project_id, kb_id, user_id)
+
+        redis_pool = get_redis_pool()
+        if redis_pool is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Background worker queue is not available",
+            )
+
+        user_channel = f"ingestion_channel:{user_id}"
+        queued_count = 0
+
+        for doc in documents:
+            if doc.storage_path and Path(doc.storage_path).exists():
+                doc.status = "queued"
+                queued_count += 1
+                await publisher.publish(
+                    {
+                        "document_id": str(doc.id),
+                        "knowledge_base_id": str(kb_id),
+                        "filename": doc.name,
+                        "status": "queued",
+                        "message": "Document re-queued for knowledge base reindexing",
+                    },
+                    event="ingestion_status",
+                    channel=user_channel,
+                )
+                await redis_pool.enqueue_job("ingest_document", str(doc.id))
+
+        await self.db.commit()
+        return {"total_documents": len(documents), "queued_count": queued_count}
+
+    async def get_kb_stats(
+        self,
+        project_id: UUID,
+        kb_id: UUID,
+        user_id: int,
+    ) -> dict:
+        """Compute aggregate statistics for a knowledge base."""
+        await self.verify_kb_ownership(project_id, kb_id, user_id)
+
+        stmt = (
+            select(
+                Document.status,
+                func.count(Document.id),
+                func.coalesce(func.sum(Document.size_bytes), 0),
+            )
+            .where(Document.knowledge_base_id == kb_id)
+            .group_by(Document.status)
+        )
+        res = await self.db.execute(stmt)
+        rows = res.all()
+
+        status_counts = {}
+        total_documents = 0
+        total_size = 0
+        for status_val, count, size in rows:
+            status_counts[status_val] = count
+            total_documents += count
+            total_size += size or 0
+
+        chunk_stmt = (
+            select(
+                func.count(DocumentChunk.id),
+                func.coalesce(func.sum(DocumentChunk.token_count), 0),
+            )
+            .join(Document, DocumentChunk.document_id == Document.id)
+            .where(Document.knowledge_base_id == kb_id)
+        )
+        chunk_res = await self.db.execute(chunk_stmt)
+        total_chunks, total_tokens = chunk_res.one()
+
+        return {
+            "knowledge_base_id": kb_id,
+            "total_documents": total_documents,
+            "total_chunks": total_chunks or 0,
+            "total_tokens": total_tokens or 0,
+            "storage_size_bytes": total_size,
+            "status_counts": status_counts,
+        }

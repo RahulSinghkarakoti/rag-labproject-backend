@@ -49,6 +49,11 @@ class PgVectorStore(BaseVectorStore):
                 f"Parent document {document_id} was deleted before chunks could be saved."
             )
 
+        # Clear existing chunks for this document to ensure idempotency on re-indexing/reprocessing
+        await self.db.execute(
+            delete(DocumentChunk).where(DocumentChunk.document_id == document_uuid)
+        )
+
         chunks = []
 
         batch_size = 100

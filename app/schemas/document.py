@@ -4,6 +4,20 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 
+class DocumentChunkResponse(BaseModel):
+    id: UUID
+    document_id: UUID
+    chunk_index: int
+    content: str
+    token_count: int | None = None
+    page_number: int | None = None
+    section: str | None = None
+    embedding_model: str | None = None
+    embedding_dimension: int | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class DocumentResponse(BaseModel):
     id: UUID
     knowledge_base_id: UUID
