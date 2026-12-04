@@ -84,7 +84,8 @@ async def test_route_uses_heuristic_when_matching():
 
 
 @pytest.mark.asyncio
-async def test_route_fallback_on_empty_provider():
+async def test_route_fallback_on_empty_provider(monkeypatch):
+    monkeypatch.setattr(AdaptiveQueryRouter, "resolve_router_provider", lambda fallback_provider=None: None)
     base_config = ThreadConfig()
     new_config, decision = await AdaptiveQueryRouter.route(
         query="explain quantum computing entanglement principles",

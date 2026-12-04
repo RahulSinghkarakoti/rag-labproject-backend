@@ -211,8 +211,13 @@ async def test_worker_ingest_document_cancelled_mid_flight():
     mock_db.execute.return_value = mock_result
     mock_db.scalar.return_value = mock_kb
 
+    mock_embedder = MagicMock()
+    mock_embedder.model_name = "all-MiniLM-L6-v2"
+    mock_embedder.dimension.return_value = 384
+
     with patch("app.workers.ingestion.AsyncSessionLocal", return_value=mock_db), \
          patch("app.workers.ingestion.publisher.publish", new_callable=AsyncMock), \
+         patch("app.workers.ingestion.SentenceTransformerEmbedder", return_value=mock_embedder), \
          patch("app.workers.ingestion.IngestionPipeline.process", side_effect=IngestionCancelledException("Cancelled in worker")):
         mock_db.__aenter__.return_value = mock_db
         res = await ingest_document({}, doc_id)
@@ -252,8 +257,13 @@ async def test_worker_ingest_document_foreign_key_conflict_recovery():
 
     integrity_err = IntegrityError("FOREIGN KEY violation", params=None, orig=Exception())
 
+    mock_embedder = MagicMock()
+    mock_embedder.model_name = "all-MiniLM-L6-v2"
+    mock_embedder.dimension.return_value = 384
+
     with patch("app.workers.ingestion.AsyncSessionLocal", return_value=mock_db), \
          patch("app.workers.ingestion.publisher.publish", new_callable=AsyncMock), \
+         patch("app.workers.ingestion.SentenceTransformerEmbedder", return_value=mock_embedder), \
          patch("app.workers.ingestion.IngestionPipeline.process", side_effect=integrity_err):
         mock_db.__aenter__.return_value = mock_db
         res = await ingest_document({}, doc_id)

@@ -120,23 +120,22 @@ def test_request_logging_middleware_and_traceback_capture(tmp_path, monkeypatch)
     def crash():
         raise RuntimeError("Simulated critical system failure")
 
-    client = TestClient(test_app, raise_server_exceptions=False)
+    with TestClient(test_app, raise_server_exceptions=False) as client:
+        # 1. Normal request tracing
+        res_ok = client.get("/ping", headers={"X-Request-ID": "req_custom_999"})
+        assert res_ok.status_code == 200
+        assert res_ok.headers.get("X-Request-ID") == "req_custom_999"
+        assert "X-Process-Time" in res_ok.headers
 
-    # 1. Normal request tracing
-    res_ok = client.get("/ping", headers={"X-Request-ID": "req_custom_999"})
-    assert res_ok.status_code == 200
-    assert res_ok.headers.get("X-Request-ID") == "req_custom_999"
-    assert "X-Process-Time" in res_ok.headers
-
-    # 2. Crash request and unhandled exception handling
-    res_err = client.get("/crash")
-    assert res_err.status_code == 500
-    err_body = res_err.json()
-    assert err_body["success"] is False
-    assert err_body["error"]["code"] == "INTERNAL_SERVER_ERROR"
-    req_id = err_body["error"]["request_id"]
-    assert req_id is not None
-    assert req_id == res_err.headers.get("X-Request-ID")
+        # 2. Crash request and unhandled exception handling
+        res_err = client.get("/crash")
+        assert res_err.status_code == 500
+        err_body = res_err.json()
+        assert err_body["success"] is False
+        assert err_body["error"]["code"] == "INTERNAL_SERVER_ERROR"
+        req_id = err_body["error"]["request_id"]
+        assert req_id is not None
+        assert req_id == res_err.headers.get("X-Request-ID")
 
     # Flush root logger handlers
     for h in logging.getLogger().handlers:

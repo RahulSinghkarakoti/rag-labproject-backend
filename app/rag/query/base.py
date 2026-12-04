@@ -102,7 +102,8 @@ async def execute_prompt_chain(
 
     try:
         model = getattr(provider, "model", None)
-        if model is not None and hasattr(model, "ainvoke"):
+        from langchain_core.runnables import Runnable
+        if model is not None and isinstance(model, Runnable) and hasattr(model, "ainvoke"):
             try:
                 from langchain_core.output_parsers import StrOutputParser
 
@@ -112,6 +113,10 @@ async def execute_prompt_chain(
                 raw_response = await provider.ainvoke_safe(formatted)
         else:
             raw_response = await provider.ainvoke(formatted)
+
+        import inspect
+        if inspect.isawaitable(raw_response):
+            raw_response = await raw_response
         return raw_response
     except Exception as exc:
         error = exc
