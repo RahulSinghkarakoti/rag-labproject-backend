@@ -41,7 +41,7 @@ async def test_query_pipeline_generates_from_queries_documents_and_memory():
     db.execute.return_value = mock_res
     pipeline = QueryPipeline(
         db=db,
-        config={"generation": {"model": "gpt-oss-120b", "temperature": 0.1, "max_tokens": 200}},
+        config={"auto_route": False, "generation": {"model": "gpt-oss-120b", "temperature": 0.1, "max_tokens": 200}},
         run=MagicMock(),
         thread=thread,
         message=message,
@@ -72,7 +72,7 @@ async def test_query_pipeline_streams_and_assembles_response():
     db.execute.return_value = mock_res
     pipeline = QueryPipeline(
         db=db,
-        config={"generation": {"model": "gpt-oss-120b"}},
+        config={"auto_route": False, "generation": {"model": "gpt-oss-120b"}},
         run=MagicMock(),
         thread=MagicMock(id=uuid4(), knowledge_bases=[]),
         message=MagicMock(content="What is RAG?", sequence=1),
@@ -81,6 +81,7 @@ async def test_query_pipeline_streams_and_assembles_response():
 
     events = [event async for event in pipeline.execute_stream()]
 
-    assert [event["content"] for event in events[:-1]] == ["generated ", "answer"]
+    content_events = [event["content"] for event in events if "content" in event]
+    assert content_events == ["generated ", "answer"]
     assert events[-1]["type"] == "complete"
     assert events[-1]["result"]["response"] == "generated answer"

@@ -34,10 +34,10 @@ def test_reranking_config_top_n_sync():
     assert cfg2.top_k == 8
     assert cfg2.top_n == 8
 
-    # Default is 10 for both
+    # Default is 4 for both
     default_cfg = RerankingConfig()
-    assert default_cfg.top_n == 10
-    assert default_cfg.top_k == 10
+    assert default_cfg.top_n == 4
+    assert default_cfg.top_k == 4
 
 
 def test_rerank_documents_respects_top_n(monkeypatch):

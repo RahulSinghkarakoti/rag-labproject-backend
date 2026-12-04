@@ -475,6 +475,11 @@ class ChatService:
                                     s.error = {"code": "CANCELLED", "message": "User interrupted this response."}
 
                             content = f"{p_text}\n\n[User interrupted this response]" if p_text else "[User interrupted this response]"
+                            c_dur = (
+                                int((c_run.completed_at - c_run.started_at).total_seconds() * 1000)
+                                if (c_run.started_at and c_run.completed_at)
+                                else None
+                            )
                             c_msg = MessageModel(
                                 thread_id=thread.id,
                                 parent_message_id=user_message.id,
@@ -482,7 +487,11 @@ class ChatService:
                                 content=content,
                                 sequence=(user_message.sequence or 0) + 1,
                                 status="cancelled",
-                                metadata_={"run_id": str(run_id), "interrupted_by_user": True},
+                                metadata_={
+                                    "run_id": str(run_id),
+                                    "interrupted_by_user": True,
+                                    "duration_ms": c_dur,
+                                },
                             )
                             session.add(c_msg)
                             await session.flush()
@@ -610,5 +619,38 @@ class ChatService:
                 )
             )
         ).all()
-        return list(messages)
+        msg_list = list(messages)
+        # Populate duration_ms from linked Run if missing
+        missing_run_ids = [
+            m.metadata_.get("run_id")
+            for m in msg_list
+            if m.role == "assistant"
+            and m.metadata_
+            and m.metadata_.get("run_id")
+            and "duration_ms" not in m.metadata_
+        ]
+        if missing_run_ids:
+            try:
+                valid_uuids = []
+                for r in missing_run_ids:
+                    try:
+                        valid_uuids.append(UUID(str(r)))
+                    except (ValueError, TypeError):
+                        pass
+                if valid_uuids:
+                    from app.models.run import Run as RunModel
+                    runs_res = await self.db.scalars(
+                        select(RunModel).where(RunModel.id.in_(valid_uuids))
+                    )
+                    runs_map = {str(r.id): r for r in runs_res.all()}
+                    for m in msg_list:
+                        if m.role == "assistant" and m.metadata_ and "duration_ms" not in m.metadata_:
+                            r_id = str(m.metadata_.get("run_id", ""))
+                            r_obj = runs_map.get(r_id)
+                            if r_obj and r_obj.started_at and r_obj.completed_at:
+                                dur = int((r_obj.completed_at - r_obj.started_at).total_seconds() * 1000)
+                                m.metadata_ = {**m.metadata_, "duration_ms": dur}
+            except Exception:
+                pass
+        return msg_list
 

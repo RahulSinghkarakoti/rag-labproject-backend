@@ -33,7 +33,7 @@ def mock_provider():
 
 @pytest.mark.anyio
 async def test_query_pipeline_execute_stream(mock_db, mock_provider):
-    config = ThreadConfig()
+    config = ThreadConfig(auto_route=False)
     run = Run(id="run-123")
     thread = Thread(id="thread-123")
     message = Message(id="msg-123", content="How does this work?", sequence=1)

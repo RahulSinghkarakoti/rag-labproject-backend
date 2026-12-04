@@ -61,6 +61,7 @@ class WorkerSettings:
     functions = [ingest_document]
     redis_settings = RedisSettings(host=settings.REDIS_HOST, port=settings.REDIS_PORT)
     job_timeout = 1800
+    max_jobs = int(os.environ.get("ARQ_MAX_JOBS", 2))
 
     on_startup = startup
     on_shutdown = shutdown

@@ -63,9 +63,13 @@ def test_resolve_preload_models_invalid_raises():
     assert "nonexistent-model" in str(exc_info.value)
 
 
-def test_settings_model_preload_defaults():
+def test_settings_model_preload_defaults(monkeypatch):
+    monkeypatch.delenv("PRELOAD_ALL_MODELS", raising=False)
+    monkeypatch.delenv("PRELOAD_EMBEDDING_MODELS", raising=False)
+    monkeypatch.delenv("PRELOAD_RERANKING_MODELS", raising=False)
     # Default settings should have preloading disabled
     test_settings = Settings(
+        _env_file=None,
         DATABASE_URL="postgresql://user:pass@localhost:5432/db",
         NEXTAUTH_INTERNAL_SECRET="secret",
         JWT_SECRET_KEY="secret",

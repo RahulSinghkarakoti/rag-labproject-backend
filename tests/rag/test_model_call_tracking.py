@@ -54,6 +54,7 @@ async def test_generation_records_model_call_with_tokens_and_latency(
     mock_db, mock_provider, mock_run_manager
 ):
     config = ThreadConfig(
+        auto_route=False,
         generation=GenerationConfig(provider="groq", llm_model="openai/gpt-oss-120b", temperature=0.3, max_tokens=256)
     )
     run = Run(id=uuid4())
@@ -100,7 +101,7 @@ async def test_generation_records_model_call_with_tokens_and_latency(
 async def test_generation_failure_records_failed_model_call(
     mock_db, mock_provider, mock_run_manager
 ):
-    config = ThreadConfig()
+    config = ThreadConfig(auto_route=False)
     run = Run(id=uuid4())
     thread = Thread(id=uuid4())
     message = Message(id=uuid4(), content="Will this fail?", sequence=1)
@@ -235,6 +236,7 @@ async def test_pipeline_records_multiple_model_calls_for_transformation_and_gene
     mock_db, mock_provider, mock_run_manager
 ):
     config = ThreadConfig(
+        auto_route=False,
         query_transformation=QueryTransformationConfig(mode="rewrite"),
         generation=GenerationConfig(provider="groq", llm_model="openai/gpt-oss-120b"),
     )

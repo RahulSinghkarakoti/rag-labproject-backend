@@ -77,15 +77,23 @@ class QueryEngine:
                 if cancellation_manager.is_cancelled(run_id) or run_status == "cancelled":
                     raise asyncio.CancelledError(f"Run {run_id} was cancelled before completion")
 
+                completed_at = datetime.now(UTC)
+                run.status = "completed"
+                run.completed_at = completed_at
+                duration_ms = (
+                    int((completed_at - run.started_at).total_seconds() * 1000)
+                    if run.started_at
+                    else None
+                )
+                run.metadata_ = {**(run.metadata_ or {}), "duration_ms": duration_ms}
                 await self._persist_run_result(
                     run=run,
                     message=message,
                     result=result,
                     config=config,
                     provider=provider,
+                    duration_ms=duration_ms,
                 )
-                run.status = "completed"
-                run.completed_at = datetime.now(UTC)
                 await self.db.commit()
                 yield {
                     "type": "complete",
@@ -93,6 +101,7 @@ class QueryEngine:
                     "output_message_id": result["output_message_id"],
                     "response": result["response"],
                     "context_window": result.get("context_window"),
+                    "duration_ms": duration_ms,
                 }
         except (asyncio.CancelledError, GeneratorExit, RuntimeError) as exc:
             if isinstance(exc, RuntimeError) and "CancelledError" not in str(exc):
@@ -158,6 +167,7 @@ class QueryEngine:
         result: dict,
         config: dict,
         provider: BaseGenerationProvider,
+        duration_ms: int | None = None,
     ) -> None:
         """Persist the assistant message and the durable stages of a run."""
         from app.core.cancellation import cancellation_manager
@@ -168,6 +178,8 @@ class QueryEngine:
             return
 
         now = datetime.now(UTC)
+        if duration_ms is None and run.started_at:
+            duration_ms = int((now - run.started_at).total_seconds() * 1000)
         assistant_message = Message(
             thread_id=message.thread_id,
             parent_message_id=message.id,
@@ -179,6 +191,7 @@ class QueryEngine:
                 "run_id": str(run.id),
                 "context_window": result.get("context_window"),
                 "created_at": now.isoformat(),
+                "duration_ms": duration_ms,
             },
         )
         self.db.add(assistant_message)
