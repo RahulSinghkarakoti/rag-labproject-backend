@@ -1,5 +1,5 @@
 [project]
-name = "rag-lanchain-lag-backend"
+name = "rag-lab"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -29,9 +29,6 @@ dependencies = [
     "langchain-google-genai>=4.4.0",
     "langchain-openai>=1.6.7",
 ]
-
-[project.scripts]
-rag-lanchain-lag-backend = "rag_lanchain_lag_backend:main"
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]

@@ -176,12 +176,6 @@ class ChatService:
             )
         return pipeline_version
 
-    async def truncate_thread_after_sequence(self, thread_id: UUID, sequence: int) -> None:
-        """Deprecated: preserved for interface compatibility.
-        Multi-branch conversation history preserves all runs and messages.
-        """
-        return
-
     async def prepare_chat_message(
         self,
         thread: Thread,

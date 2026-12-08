@@ -31,5 +31,3 @@ def register_routers(app: FastAPI) -> None:
     """
     app.include_router(health_router)
     app.include_router(api_router, prefix="/api/v1")
-    # Backward-compatible unversioned API (commented out as frontend now uses /api/v1):
-    # app.include_router(api_router, prefix="/api")

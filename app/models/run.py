@@ -105,12 +105,6 @@ class Run(Base, UUIDMixin):
         cascade="all, delete-orphan",
     )
 
-    tool_calls = relationship(
-        "ToolCall",
-        back_populates="run",
-        cascade="all, delete-orphan",
-    )
-
 class RunStep(Base, UUIDMixin):
     __tablename__ = "run_steps"
 
@@ -209,54 +203,6 @@ class ModelCall(Base, UUIDMixin):
     run = relationship(
         "Run",
         back_populates="model_calls",
-    )
-
-class ToolCall(Base, UUIDMixin):
-    __tablename__ = "tool_calls"
-
-    run_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("runs.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-
-    message_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("messages.id", ondelete="SET NULL"),
-    )
-
-    tool_name: Mapped[str] = mapped_column(
-        String(255),
-        nullable=False,
-    )
-
-    call_id: Mapped[str | None] = mapped_column(
-        String(255),
-        index=True,
-    )
-
-    arguments: Mapped[dict | None] = mapped_column(JSONB)
-
-    result: Mapped[dict | None] = mapped_column(JSONB)
-
-    status: Mapped[str] = mapped_column(
-        String(30),
-        default="completed",
-    )
-
-    error: Mapped[dict | None] = mapped_column(JSONB)
-
-    started_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True)
-    )
-
-    completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True)
-    )
-
-    run = relationship(
-        "Run",
-        back_populates="tool_calls",
     )
 
 class RetrievalRun(Base, UUIDMixin):

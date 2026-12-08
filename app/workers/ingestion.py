@@ -182,7 +182,7 @@ async def ingest_document(ctx: dict, document_id: str):
                     "status": "cancelled",
                 }
 
-            except IntegrityError as exc:
+            except IntegrityError:
                 await db.rollback()
                 # Check if this was a foreign key conflict due to deleted document
                 result = await db.execute(select(Document.id).where(Document.id == document_id))

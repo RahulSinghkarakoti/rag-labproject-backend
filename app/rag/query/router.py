@@ -169,7 +169,6 @@ class AdaptiveQueryRouter:
         # File characteristics
         has_csv = any(d.name.endswith((".csv", ".tsv", ".xlsx")) or (d.mime_type and "csv" in d.mime_type) for d in docs)
         has_code = any(d.name.endswith((".py", ".js", ".ts", ".json", ".sql", ".sh")) for d in docs)
-        has_pdf = any(d.name.endswith(".pdf") for d in docs)
 
         # 2. Comparative / Multi-part queries
         comparison_pattern = r"\b(vs|versus|compare|differences?\s+between|pros\s+and\s+cons|both\s+|and\s+also)\b"

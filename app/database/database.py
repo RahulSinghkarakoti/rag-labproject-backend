@@ -5,7 +5,6 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import settings
-from app.models.base import Base
 
 DATABASE_URL = settings.DATABASE_URL
 

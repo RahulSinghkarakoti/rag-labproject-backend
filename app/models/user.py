@@ -7,9 +7,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
 if TYPE_CHECKING:
-    from app.models.auth_log import AuthLog
-    from app.models.oauth_account import OAuthAccount
-    from app.models.refresh_token import RefreshToken
+    from app.models.audit_log import AuthLog
+    from app.models.auth import OAuthAccount, RefreshToken
 
 
 class User(Base):

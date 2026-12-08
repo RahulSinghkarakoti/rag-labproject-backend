@@ -32,3 +32,8 @@ uploaded_files/*
 # Application logs
 logs/
 *.log
+
+# Databases
+*.db
+*.sqlite*
+*.sqlite3
