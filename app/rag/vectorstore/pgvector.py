@@ -79,7 +79,7 @@ class PgVectorStore(BaseVectorStore):
                 chunk_index=index,
                 content=document.page_content,
                 embedding=embedding,
-                page_number=combined_metadata.get("page"),
+                page_number=combined_metadata.get("page") or combined_metadata.get("page_number"),
                 section=combined_metadata.get("section"),
                 embedding_model=combined_metadata.get(
                     "embedding_model"

@@ -28,7 +28,7 @@ STRICT_SYSTEM_PROMPT: str = (
     "component or technique that the text directly credits (e.g., do not transfer Tensor Core figures to TMA).\n"
     "4. Verbatim Accuracy & Quotes: Quotes must be verbatim. If you shorten, use [...] and don't change word forms. "
     "Never alter modifiers or claim numbers/attributes not present in the text (e.g., do not turn 'high memory' into 'very high memory bandwidth').\n"
-    "5. Deduplication: If two chunks make the same point, report it once and cite both.\n"
+    "5. Deduplication & Citation: If two chunks make the same point, report it once and cite both by their passage numbers (e.g. [1, 2]).\n"
     "6. Insufficient Context: If the chunks don't answer the question, say so in one sentence, "
     "then state briefly what related material the chunks DO contain (if any), without describing it "
     "beyond what the chunks say. Don't cite sources for a refusal."
@@ -44,7 +44,7 @@ CONVERSATIONAL_SYSTEM_PROMPT: str = (
     "3. Base all factual claims strictly on the provided retrieved context and conversation memory. Attribute metrics and benchmarks "
     "only to the specific components explicitly credited in the text. Do not invent external facts, speculate, extrapolate, "
     "or add 'implying'/'suggesting' conclusions not stated in the sources.\n"
-    "4. Quotes must be verbatim. If shortening, use [...] and do not alter word forms. If multiple chunks make the same point, report it once and cite both.\n"
+    "4. Quotes must be verbatim. If shortening, use [...] and do not alter word forms. Cite supporting sources inline using their passage numbers in brackets (e.g. [1] or [1, 2]); if multiple chunks make the same point, report it once and cite all supporting passages.\n"
     "5. If the chunks don't answer the question, say so in one sentence, then state briefly what related material the chunks DO contain "
     "(if any), without describing it beyond what the chunks say. Don't cite sources for a refusal."
 )
@@ -81,8 +81,35 @@ def build_rag_context(
     """
     query_context = "\n".join(f"- {q}" for q in queries) or "- None"
 
+    def _format_chunk_header(doc: Any, idx: int) -> str:
+        parts: list[str] = []
+        doc_name = (
+            doc.document.name
+            if hasattr(doc, "document") and doc.document
+            else getattr(doc, "name", str(idx))
+        )
+        parts.append(str(doc_name))
+
+        section = getattr(doc, "section", None) or (
+            doc.metadata_.get("section")
+            if hasattr(doc, "metadata_") and isinstance(doc.metadata_, dict)
+            else None
+        )
+        if section:
+            parts.append(f"Section: {section}")
+
+        page = getattr(doc, "page_number", None) or (
+            (doc.metadata_.get("page_number") or doc.metadata_.get("page"))
+            if hasattr(doc, "metadata_") and isinstance(doc.metadata_, dict)
+            else None
+        )
+        if page is not None:
+            parts.append(f"Page: {page}")
+
+        return " | ".join(parts)
+
     document_context = "\n\n".join(
-        f"[{doc.document.name if hasattr(doc, 'document') and doc.document else getattr(doc, 'name', idx)}] {doc.content}"
+        f"[{idx}] [{_format_chunk_header(doc, idx)}] {doc.content}"
         for idx, doc in enumerate(documents, start=1)
         if doc.content
     ) or "None"
@@ -172,7 +199,7 @@ def build_generation_prompt(
 
     if citation_enforced:
         instructions += (
-            " Strictly enforce citations: Every statement or claim based on retrieved context MUST include inline citations corresponding to document names (e.g. [document_name.pdf], [other_document.txt])."
+            " Strictly enforce citations: Every statement or claim based on retrieved context MUST include inline numbered citations referring to the passage number in brackets (e.g. [1], [2], or [1, 2]). Only cite passage numbers corresponding to the retrieved context that directly support the claim. Do not cite document filenames directly."
         )
     return f"{instructions}\n\nQuery: {query}\n\nContext: {context}"
 

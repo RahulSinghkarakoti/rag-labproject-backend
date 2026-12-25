@@ -1,7 +1,8 @@
 import asyncio
 from collections import defaultdict
 
-from app.rag.embeddings import SentenceTransformerEmbedder
+from app.core.model_config import DEFAULT_EMBEDDING_MODEL
+from app.rag.embeddings import GeminiEmbedder
 from app.rag.retrieval.dense import retrieve_dense
 from app.rag.retrieval.fusion import weighted_fusion
 from app.rag.retrieval.mmr import maximal_marginal_relevance
@@ -25,7 +26,7 @@ class RetrievalWorkflow:
         by_model = defaultdict(list)
         for kb in knowledge_bases:
             embedding_config = kb.embedding_config or {}
-            model = embedding_config.get("model") or config.dense_model
+            model = embedding_config.get("model") or config.dense_model or DEFAULT_EMBEDDING_MODEL
             by_model[model].append(str(kb.id))
         strategy = config.strategy
         documents = []
@@ -38,7 +39,7 @@ class RetrievalWorkflow:
                     unique[doc_id] = (document, score)
             return list(unique.values())
         for model, knowledge_base_ids in by_model.items():
-            embedder = SentenceTransformerEmbedder(model_name=model)
+            embedder = GeminiEmbedder(model_name=model)
             filters = {"knowledge_base_id": knowledge_base_ids}
             # Gather candidates across ALL queries before selecting final results.
             all_dense = []

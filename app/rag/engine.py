@@ -102,6 +102,7 @@ class QueryEngine:
                     "response": result["response"],
                     "context_window": result.get("context_window"),
                     "duration_ms": duration_ms,
+                    "citations": result.get("citations", []),
                 }
         except (asyncio.CancelledError, GeneratorExit, RuntimeError) as exc:
             if isinstance(exc, RuntimeError) and "CancelledError" not in str(exc):
@@ -192,6 +193,7 @@ class QueryEngine:
                 "context_window": result.get("context_window"),
                 "created_at": now.isoformat(),
                 "duration_ms": duration_ms,
+                "citations": result.get("citations", []),
             },
         )
         self.db.add(assistant_message)

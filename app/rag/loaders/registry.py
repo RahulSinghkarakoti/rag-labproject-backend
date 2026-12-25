@@ -1,5 +1,7 @@
 from app.rag.loaders.base import BaseLoader
 from app.rag.loaders.csv import CSVFileLoader
+from app.rag.loaders.docling import DoclingFileLoader
+from app.rag.loaders.markdown import MarkdownFileLoader
 from app.rag.loaders.pdf import PDFLoader
 from app.rag.loaders.text import TextFileLoader
 
@@ -14,6 +16,10 @@ class LoaderRegistry:
             "pdf": PDFLoader,
             "text": TextFileLoader,
             "csv": CSVFileLoader,
+            "markdown": MarkdownFileLoader,
+            "docx": DoclingFileLoader,
+            "pptx": DoclingFileLoader,
+            "xlsx": DoclingFileLoader,
         }
 
     def register(

@@ -1,13 +1,7 @@
 from app.rag.embeddings.base import BaseEmbedder
-from app.rag.embeddings.sentence_transformer import (
-    SUPPORTED_EMBEDDING_MODELS,
-    SentenceTransformerEmbedder,
-    preload_embedding_models,
-)
+from app.rag.embeddings.gemini import GeminiEmbedder
 
 __all__ = [
     "BaseEmbedder",
-    "SUPPORTED_EMBEDDING_MODELS",
-    "SentenceTransformerEmbedder",
-    "preload_embedding_models",
+    "GeminiEmbedder",
 ]

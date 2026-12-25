@@ -17,13 +17,13 @@ flowchart TD
         
         subgraph Pipeline ["IngestionPipeline Orchestrator (app/rag/pipeline/ingestion.py)"]
             MarkProcessing --> LoadStage["3. Document Loading Stage"]
-            LoadStage --> DetectType["FileTypeDetector.detect(storage_path)<br/>(Identifies pdf, text, or csv)"]
-            DetectType --> LoadFile["LoaderFactory.load(storage_path)<br/>(PDFLoader, TextFileLoader, or CSVFileLoader)"]
+            LoadStage --> DetectType["FileTypeDetector.detect(storage_path)<br/>(Identifies pdf, docx, pptx, xlsx, text, markdown, csv)"]
+            DetectType --> LoadFile["LoaderFactory.load(storage_path, parser_engine)<br/>(DoclingFileLoader with PDFLoader fallback, Markdown, Text, or CSV)"]
             LoadFile --> SanitizeText["Sanitize NUL bytes ('\x00' -> '') for PostgreSQL compatibility"]
             SanitizeText --> SSELoaded["Publish SSE: status='loading' -> status='loaded'"]
 
             SSELoaded --> ChunkStage["4. Document Chunking Stage"]
-            ChunkStage --> InitChunker["ChunkerFactory.create(<br/>strategy, chunk_size, chunk_overlap, file_type, embedder<br/>)<br/>(Supports recursive, character, markdown, semantic)"]
+            ChunkStage --> InitChunker["ChunkerFactory.create(<br/>strategy, chunk_size, chunk_overlap, file_type, embedder<br/>)<br/>(Supports structure_aware, recursive, character, markdown, semantic)"]
             InitChunker --> SplitDocs["chunker.split(documents)"]
             SplitDocs --> SSEChunked["Publish SSE: status='chunking' -> status='chunked'"]
 
@@ -68,20 +68,24 @@ flowchart TD
   - Updates document status to `processing` and emits SSE event `ingestion_status` (`status: "processing"`).
 
 ### 3. File Type Detection & Loading
-- **Modules**: [`app/rag/loaders/detector.py`](../app/rag/loaders/detector.py), [`app/rag/loaders/factory.py`](../app/rag/loaders/factory.py), [`app/rag/loaders/registry.py`](../app/rag/loaders/registry.py)
+- **Modules**: [`app/rag/loaders/detector.py`](../app/rag/loaders/detector.py), [`app/rag/loaders/factory.py`](../app/rag/loaders/factory.py), [`app/rag/loaders/registry.py`](../app/rag/loaders/registry.py), [`app/rag/loaders/docling.py`](../app/rag/loaders/docling.py)
 - **Action**:
-  - `FileTypeDetector` inspects the file extension / MIME type to classify the format (`pdf`, `text`, or `csv`).
-  - `LoaderFactory` fetches the registered loader (`PDFLoader`, `TextFileLoader`, or `CSVFileLoader`) from `LoaderRegistry`.
-  - Content is extracted into LangChain `Document` objects and sanitized by stripping NUL bytes (`\x00`) to prevent PostgreSQL text column errors.
+  - `FileTypeDetector` inspects the file extension / MIME type to classify the format (`pdf`, `docx`, `pptx`, `xlsx`, `text`, `markdown`, or `csv`), blocking source code files to protect retrieval quality.
+  - `LoaderFactory` dispatches parsing based on file type and `parser_engine` setting (`auto`, `fast`, `docling`):
+    - **PDF**: Uses `DoclingFileLoader` (with TableFormer) by default; automatically falls back to fast `PDFLoader` (pypdf) if Docling parsing fails in `auto` mode.
+    - **Office Documents (`.docx`, `.pptx`, `.xlsx`)**: Parsed via `DoclingFileLoader` into structured GitHub-Flavored Markdown.
+    - **Plain-text & Tabular (`.txt`, `.md`, `.csv`, `.tsv`)**: Processed via lightweight native loaders (`TextFileLoader`, `MarkdownFileLoader`, `CSVFileLoader`).
+  - Extracted text is sanitized by stripping NUL bytes (`\x00`) to prevent PostgreSQL text column insertion errors.
   - Emits SSE status events: `loading` followed by `loaded` (with total `document_count`).
 
 ### 4. Text Chunking & Strategy Resolution
-- **Modules**: [`app/rag/chunking/factory.py`](../app/rag/chunking/factory.py), [`app/rag/chunking/splitter.py`](../app/rag/chunking/splitter.py)
+- **Modules**: [`app/rag/chunking/factory.py`](../app/rag/chunking/factory.py), [`app/rag/chunking/structure_aware.py`](../app/rag/chunking/structure_aware.py), [`app/rag/chunking/splitter.py`](../app/rag/chunking/splitter.py)
 - **Action**:
   - `ChunkerFactory` evaluates the Knowledge Base `chunking_config` (`strategy`, `chunk_size`, `chunk_overlap`) against document type compatibility rules.
   - Supported strategies:
-    - `recursive`: `RecursiveChunker` (default, standard text/PDF hierarchy).
-    - `character`: `CharacterChunker` (separator-based splitting).
+    - `structure_aware`: `StructureAwareChunker` (hierarchical heading, layout, table, and list-aware splitting preserving document context).
+    - `recursive`: `RecursiveChunker` (default, standard text/PDF recursive separator hierarchy).
+    - `character`: `CharacterChunker` (separator-based character splitting).
     - `markdown`: `MarkdownChunker` (header-aware structure splitting).
     - `semantic`: `SemanticChunker` (embedding-based semantic breakpoint splitting).
   - Validates compatibility (e.g. falls back to `recursive` if `markdown` or `semantic` strategies are incompatible with tabular `csv`).

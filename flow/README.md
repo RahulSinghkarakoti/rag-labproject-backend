@@ -20,8 +20,8 @@ flowchart TD
 
     subgraph Ingestion ["Ingestion Subsystem (app/workers/ & app/rag/)"]
         Worker["Background Ingestion Worker (app/workers/ingestion.py)"]
-        Loader["LoaderFactory & Detectors (PDF, Text, CSV)"]
-        Chunker["ChunkerFactory (Recursive, Character, Markdown, Semantic)"]
+        Loader["LoaderFactory & Detectors (Docling, PDF, Office, Text, CSV)"]
+        Chunker["ChunkerFactory (StructureAware, Recursive, Character, Markdown, Semantic)"]
         Embedder["SentenceTransformerEmbedder"]
         PgVector["PgVectorStore (pgvector extension)"]
     end
@@ -76,7 +76,7 @@ flowchart TD
 Click on any pipeline below to view its full Mermaid diagram and detailed technical execution workflow:
 
 1. 📥 [**Document Ingestion Pipeline**](ingestion_pipeline.md)
-   - Covers document upload, file type detection, file loaders (`pdf`, `text`, `csv`), chunking strategies (`recursive`, `character`, `markdown`, `semantic`), batch vector embedding generation, vector store persistence, rich chunk metadata, and real-time SSE progress event streams.
+   - Covers document upload, file type detection, multi-format loaders (`docling`, `pdf`, `docx`, `pptx`, `xlsx`, `markdown`, `text`, `csv`) with automatic fallback, chunking strategies (`structure_aware`, `recursive`, `character`, `markdown`, `semantic`), batch vector embedding generation, vector store persistence, rich chunk metadata, and real-time SSE progress event streams.
 
 2. 🔍 [**Query Execution Pipeline**](query_pipeline.md)
    - Covers message request handling, `ThreadConfig` validation, progressive conversation summary compaction, query transformation, multi-KB candidate retrieval, cross-encoder reranking against anchor queries, prompt context assembly with citation enforcement, LLM token streaming, cancellation management, and durable PostgreSQL audit persistence (`RunStep` & `ModelCall`).
@@ -94,8 +94,8 @@ Click on any pipeline below to view its full Mermaid diagram and detailed techni
 | Subsystem | Components | Primary File Paths |
 | :--- | :--- | :--- |
 | **Ingestion Worker** | Background Task Worker & Ingestion Pipeline Orchestrator | [`app/workers/ingestion.py`](../app/workers/ingestion.py)<br/>[`app/rag/pipeline/ingestion.py`](../app/rag/pipeline/ingestion.py) |
-| **Document Loaders** | File Detector, Factory, & Multi-Format Loaders | [`app/rag/loaders/detector.py`](../app/rag/loaders/detector.py)<br/>[`app/rag/loaders/factory.py`](../app/rag/loaders/factory.py)<br/>[`app/rag/loaders/registry.py`](../app/rag/loaders/registry.py) |
-| **Chunking Strategies** | Chunker Factory, Splitters & Document Compatibility | [`app/rag/chunking/factory.py`](../app/rag/chunking/factory.py)<br/>[`app/rag/chunking/splitter.py`](../app/rag/chunking/splitter.py) |
+| **Document Loaders** | File Detector, Factory, Docling & Multi-Format Loaders | [`app/rag/loaders/detector.py`](../app/rag/loaders/detector.py)<br/>[`app/rag/loaders/factory.py`](../app/rag/loaders/factory.py)<br/>[`app/rag/loaders/docling.py`](../app/rag/loaders/docling.py)<br/>[`app/rag/loaders/registry.py`](../app/rag/loaders/registry.py) |
+| **Chunking Strategies** | Chunker Factory, Structure-Aware & Splitters | [`app/rag/chunking/factory.py`](../app/rag/chunking/factory.py)<br/>[`app/rag/chunking/structure_aware.py`](../app/rag/chunking/structure_aware.py)<br/>[`app/rag/chunking/splitter.py`](../app/rag/chunking/splitter.py) |
 | **Vector Embeddings** | SentenceTransformer Model Embedder & Model Registry | [`app/rag/embeddings/sentence_transformer.py`](../app/rag/embeddings/sentence_transformer.py)<br/>[`app/core/model_config.py`](../app/core/model_config.py) |
 | **Vector Store** | PostgreSQL `pgvector` Vector Store & Chunks Integration | [`app/rag/vectorstore/pgvector.py`](../app/rag/vectorstore/pgvector.py) |
 | **Query Engine** | Run Lifecycle, Query Pipeline & Step Executor | [`app/rag/engine.py`](../app/rag/engine.py)<br/>[`app/rag/pipeline/query.py`](../app/rag/pipeline/query.py)<br/>[`app/rag/pipeline/executor.py`](../app/rag/pipeline/executor.py) |

@@ -227,8 +227,25 @@ class QueryPipeline:
 
         start = time.monotonic()
         response_parts: list[str] = []
+        stream_usage: dict[str, int] = {}
+
+        def _token_counts(resp_text: str) -> tuple[int, int, int, bool]:
+            if stream_usage:
+                in_tok = stream_usage.get("input_tokens", 0)
+                out_tok = stream_usage.get("output_tokens", 0)
+                tot_tok = stream_usage.get("total_tokens", in_tok + out_tok)
+                return in_tok, out_tok, tot_tok, False
+            in_tok = estimate_context_tokens(prompt)
+            out_tok = estimate_context_tokens(resp_text)
+            return in_tok, out_tok, in_tok + out_tok, True
+
         try:
-            async for chunk in self.provider.astream(prompt):
+            stream_iter = (
+                self.provider.astream_with_usage(prompt, usage_out=stream_usage)
+                if hasattr(self.provider, "astream_with_usage")
+                else self.provider.astream(prompt)
+            )
+            async for chunk in stream_iter:
                 self._check_cancellation()
                 response_parts.append(chunk)
                 yield {"type": "token", "content": chunk}
@@ -244,8 +261,7 @@ class QueryPipeline:
                     yield {"type": "step_complete", "step": serialize_step(step)}
 
                 resp_text = "".join(response_parts)
-                in_tokens = estimate_context_tokens(prompt)
-                out_tokens = estimate_context_tokens(resp_text)
+                in_tokens, out_tokens, total_tokens, is_estimated = _token_counts(resp_text)
                 try:
                     await self.run_manager.record_model_call(
                         provider=self.provider_name,
@@ -255,11 +271,12 @@ class QueryPipeline:
                             "prompt": prompt,
                             "temperature": self.thread_config.generation.temperature,
                             "max_tokens": self.thread_config.generation.max_tokens,
+                            "tokens_estimated": is_estimated,
                         },
                         response={"content": resp_text},
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
-                        total_tokens=in_tokens + out_tokens,
+                        total_tokens=total_tokens,
                         latency_ms=int(elapsed * 1000),
                         status="completed",
                     )
@@ -279,8 +296,7 @@ class QueryPipeline:
                         pass
 
                 resp_text = "".join(response_parts)
-                in_tokens = estimate_context_tokens(prompt)
-                out_tokens = estimate_context_tokens(resp_text)
+                in_tokens, out_tokens, total_tokens, is_estimated = _token_counts(resp_text)
                 try:
                     await self.run_manager.record_model_call(
                         provider=self.provider_name,
@@ -290,11 +306,12 @@ class QueryPipeline:
                             "prompt": prompt,
                             "temperature": self.thread_config.generation.temperature,
                             "max_tokens": self.thread_config.generation.max_tokens,
+                            "tokens_estimated": is_estimated,
                         },
                         response={"content": resp_text} if resp_text else None,
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
-                        total_tokens=in_tokens + out_tokens,
+                        total_tokens=total_tokens,
                         latency_ms=int(elapsed * 1000),
                         status="cancelled",
                         error={"code": "CANCELLED", "message": "Request cancelled by user"},
@@ -310,8 +327,7 @@ class QueryPipeline:
                     yield {"type": "step_failed", "step": serialize_step(step)}
 
                 resp_text = "".join(response_parts)
-                in_tokens = estimate_context_tokens(prompt)
-                out_tokens = estimate_context_tokens(resp_text)
+                in_tokens, out_tokens, total_tokens, is_estimated = _token_counts(resp_text)
                 try:
                     await self.run_manager.record_model_call(
                         provider=self.provider_name,
@@ -321,11 +337,12 @@ class QueryPipeline:
                             "prompt": prompt,
                             "temperature": self.thread_config.generation.temperature,
                             "max_tokens": self.thread_config.generation.max_tokens,
+                            "tokens_estimated": is_estimated,
                         },
                         response={"content": resp_text} if resp_text else None,
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
-                        total_tokens=in_tokens + out_tokens,
+                        total_tokens=total_tokens,
                         latency_ms=int(elapsed * 1000),
                         status="failed",
                         error={"message": str(exc)},
@@ -752,6 +769,42 @@ class QueryPipeline:
             chat_mode=self.thread_config.generation.chat_mode,
             suggest_followups=self.thread_config.generation.suggest_followups,
         )
+        citations = []
+        for idx, doc in enumerate(state.reranked_documents, start=1):
+            if not getattr(doc, "content", None):
+                continue
+            doc_name = (
+                doc.document.name
+                if hasattr(doc, "document") and doc.document
+                else getattr(doc, "name", f"Document {idx}")
+            )
+            doc_id = str(
+                getattr(doc, "document_id", "")
+                or (doc.document.id if hasattr(doc, "document") and doc.document else "")
+            )
+            chunk_id = str(getattr(doc, "id", "") or "")
+            mime_type = (
+                doc.document.mime_type
+                if hasattr(doc, "document") and doc.document
+                else getattr(doc, "mime_type", None)
+            )
+            meta = getattr(doc, "metadata_", {})
+            if not isinstance(meta, dict):
+                meta = {}
+            page_num = getattr(doc, "page_number", None) or meta.get("page_number") or meta.get("page")
+            sec = getattr(doc, "section", None) or meta.get("section")
+            snippet = (doc.content[:240] + "...") if len(doc.content) > 240 else doc.content
+            citations.append({
+                "index": idx,
+                "name": str(doc_name),
+                "document_id": doc_id,
+                "chunk_id": chunk_id,
+                "mime_type": mime_type,
+                "page_number": page_num,
+                "section": sec,
+                "snippet": snippet,
+            })
+
         return {
             "original_query": self.message.content,
             "transformed_queries": state.transformed_queries,
@@ -774,6 +827,7 @@ class QueryPipeline:
                 }
                 for doc in state.reranked_documents
             ],
+            "citations": citations,
             "response": response,
             "answer": response,
             "Processed Query": state.transformed_queries,

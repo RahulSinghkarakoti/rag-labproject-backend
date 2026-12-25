@@ -93,11 +93,13 @@ async def execute_prompt_chain(
     Records model telemetry to run_manager if provided.
     """
     import time
+
     from app.rag.memory.context import estimate_context_tokens
 
     formatted = prompt.format(**inputs) if hasattr(prompt, "format") else str(prompt)
     start = time.monotonic()
     raw_response = None
+    usage: dict[str, int] | None = None
     error = None
 
     try:
@@ -105,12 +107,18 @@ async def execute_prompt_chain(
         from langchain_core.runnables import Runnable
         if model is not None and isinstance(model, Runnable) and hasattr(model, "ainvoke"):
             try:
-                from langchain_core.output_parsers import StrOutputParser
-
-                chain = prompt | model | StrOutputParser()
-                raw_response = await chain.ainvoke(inputs)
+                chain = prompt | model
+                ai_message = await chain.ainvoke(inputs)
+                usage = BaseGenerationProvider.extract_usage(ai_message)
+                raw_content = getattr(ai_message, "content", ai_message)
+                raw_response = BaseGenerationProvider._extract_text_content(raw_content)
             except Exception:
-                raw_response = await provider.ainvoke_safe(formatted)
+                if hasattr(provider, "ainvoke_with_usage"):
+                    raw_response, usage = await provider.ainvoke_with_usage(formatted)
+                else:
+                    raw_response = await provider.ainvoke_safe(formatted)
+        elif hasattr(provider, "ainvoke_with_usage"):
+            raw_response, usage = await provider.ainvoke_with_usage(formatted)
         else:
             raw_response = await provider.ainvoke(formatted)
 
@@ -124,14 +132,26 @@ async def execute_prompt_chain(
     finally:
         if run_manager and hasattr(run_manager, "record_model_call"):
             elapsed_ms = int((time.monotonic() - start) * 1000)
-            in_tokens = estimate_context_tokens(formatted)
-            out_tokens = estimate_context_tokens(raw_response or "") if raw_response else 0
+            is_estimated = usage is None
+            in_tokens = usage["input_tokens"] if usage else estimate_context_tokens(formatted)
+            out_tokens = (
+                usage["output_tokens"]
+                if usage
+                else (estimate_context_tokens(raw_response or "") if raw_response else 0)
+            )
+            total_tokens = usage["total_tokens"] if usage else (in_tokens + out_tokens)
             provider_name = getattr(provider, "provider_name", "unknown")
-            model_name = getattr(getattr(provider, "config", None), "model", "unknown")
+            config = getattr(provider, "config", None)
+            model_name = (
+                getattr(config, "model", None) or getattr(config, "llm_model", "unknown")
+                if config
+                else "unknown"
+            )
             req_data = {
                 "stage": "query_transformation",
                 "prompt": formatted,
                 "inputs": inputs,
+                "tokens_estimated": is_estimated,
                 **(stage_info or {}),
             }
             try:
@@ -143,7 +163,7 @@ async def execute_prompt_chain(
                         response={"content": raw_response} if raw_response else None,
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
-                        total_tokens=in_tokens + out_tokens,
+                        total_tokens=total_tokens,
                         latency_ms=elapsed_ms,
                         status="failed",
                         error={"message": str(error)},
@@ -156,7 +176,7 @@ async def execute_prompt_chain(
                         response={"content": raw_response},
                         input_tokens=in_tokens,
                         output_tokens=out_tokens,
-                        total_tokens=in_tokens + out_tokens,
+                        total_tokens=total_tokens,
                         latency_ms=elapsed_ms,
                         status="completed",
                     )

@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.core.cancellation import cancellation_manager
 from app.models.message import Message
 from app.models.project import Project
-from app.models.run import Run, RunStep
+from app.models.run import RetrievalRun, Run, RunStep
 from app.models.thread import Thread
 
 
@@ -22,7 +22,11 @@ class RunService:
             select(Run)
             .join(Thread, Run.thread_id == Thread.id)
             .join(Project, Thread.project_id == Project.id)
-            .options(selectinload(Run.steps), selectinload(Run.model_calls))
+            .options(
+                selectinload(Run.steps),
+                selectinload(Run.model_calls),
+                selectinload(Run.retrieval_runs).selectinload(RetrievalRun.results),
+            )
             .where(Run.id == run_id, Project.user_id == user_id)
         )
         if not run:
@@ -31,6 +35,8 @@ class RunService:
                 detail="Run not found",
             )
         run.steps.sort(key=lambda s: s.sequence)
+        for rr in run.retrieval_runs:
+            rr.results.sort(key=lambda r: (r.rank is None, r.rank or 0))
         return run
 
     async def get_run_steps(self, run_id: UUID, user_id: int) -> list[RunStep]:
@@ -62,7 +68,11 @@ class RunService:
                 target_uuid = UUID(str(run_id_str))
                 run = await self.db.scalar(
                     select(Run)
-                    .options(selectinload(Run.steps), selectinload(Run.model_calls))
+                    .options(
+                        selectinload(Run.steps),
+                        selectinload(Run.model_calls),
+                        selectinload(Run.retrieval_runs).selectinload(RetrievalRun.results),
+                    )
                     .where(Run.id == target_uuid)
                 )
             except (ValueError, TypeError):
@@ -71,7 +81,11 @@ class RunService:
         if not run:
             run = await self.db.scalar(
                 select(Run)
-                .options(selectinload(Run.steps), selectinload(Run.model_calls))
+                .options(
+                    selectinload(Run.steps),
+                    selectinload(Run.model_calls),
+                    selectinload(Run.retrieval_runs).selectinload(RetrievalRun.results),
+                )
                 .where(
                     (Run.output_message_id == message_id)
                     | (Run.input_message_id == message_id)
@@ -86,6 +100,8 @@ class RunService:
             )
 
         run.steps.sort(key=lambda s: s.sequence)
+        for rr in run.retrieval_runs:
+            rr.results.sort(key=lambda r: (r.rank is None, r.rank or 0))
         return run
 
     async def cancel_run(self, run_id: UUID, user_id: int) -> Run:

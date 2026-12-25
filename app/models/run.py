@@ -105,6 +105,12 @@ class Run(Base, UUIDMixin):
         cascade="all, delete-orphan",
     )
 
+    retrieval_runs = relationship(
+        "RetrievalRun",
+        back_populates="run",
+        cascade="all, delete-orphan",
+    )
+
 class RunStep(Base, UUIDMixin):
     __tablename__ = "run_steps"
 
@@ -230,6 +236,11 @@ class RetrievalRun(Base, UUIDMixin):
         "RetrievalResult",
         back_populates="retrieval_run",
         cascade="all, delete-orphan",
+    )
+
+    run = relationship(
+        "Run",
+        back_populates="retrieval_runs",
     )
 
 

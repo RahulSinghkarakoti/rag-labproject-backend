@@ -24,16 +24,17 @@ csv.field_size_limit(sys.maxsize)
 from langchain_core.documents import Document as LCDocument
 from sqlalchemy import delete, select
 
+from app.core.model_config import DEFAULT_EMBEDDING_DIMENSION, DEFAULT_EMBEDDING_MODEL
 from app.database.database import AsyncSessionLocal
 from app.models.document import Document, DocumentChunk
 from app.models.knowledge_base import KnowledgeBase
 from app.models.user import User
 from app.rag.chunking import SemanticChunker
-from app.rag.embeddings import SentenceTransformerEmbedder
+from app.rag.embeddings import GeminiEmbedder
 
 DEFAULT_DATASET_DIR = EVAL_DIR / "dataset"
 KB_NAME = "Eval - Enter The Gungeon"
-EMBEDDING_MODEL = "all-MiniLM-L6-v2"
+EMBEDDING_MODEL = DEFAULT_EMBEDDING_MODEL
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 150
 
@@ -54,7 +55,7 @@ async def ingest_dataset(dataset_dir: Path = DEFAULT_DATASET_DIR, force_reindex:
     print(f"🚀 Initializing Eval Ingestion from: {docs_csv}")
     print(f"   Model: {EMBEDDING_MODEL} | Chunk Size: {CHUNK_SIZE} | Overlap: {CHUNK_OVERLAP}")
 
-    embedder = SentenceTransformerEmbedder(model_name=EMBEDDING_MODEL)
+    embedder = GeminiEmbedder(model_name=EMBEDDING_MODEL)
     chunker = SemanticChunker(chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP,embedder=embedder)
 
     async with AsyncSessionLocal() as session:
@@ -89,7 +90,7 @@ async def ingest_dataset(dataset_dir: Path = DEFAULT_DATASET_DIR, force_reindex:
                 user_id=user_id,
                 name=KB_NAME,
                 description="Evaluation benchmark corpus for Enter The Gungeon dataset",
-                embedding_config={"model": EMBEDDING_MODEL, "dimension": 384},
+                embedding_config={"model": EMBEDDING_MODEL, "dimension": DEFAULT_EMBEDDING_DIMENSION},
                 chunking_config={"strategy": "recursive", "chunk_size": CHUNK_SIZE, "chunk_overlap": CHUNK_OVERLAP},
                 indexing_config={"strategy": "hnsw"},
                 metadata_={"dataset_dir": str(dataset_dir), "source": "rag_eval"},

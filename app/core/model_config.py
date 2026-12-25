@@ -1,19 +1,32 @@
 """Global allowlists for models and generation providers."""
 
+DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
+DEFAULT_EMBEDDING_DIMENSION = 3072
+
 SUPPORTED_EMBEDDING_MODELS = frozenset(
     {
-        "BAAI/bge-large-en-v1.5",
-        "all-MiniLM-L6-v2",
+        DEFAULT_EMBEDDING_MODEL,
     }
 )
 
-SUPPORTED_RERANKING_MODELS = frozenset(
+DEFAULT_RERANKING_MODEL = "jina-reranker-v2-base-multilingual"
+
+CLOUD_RERANKING_MODELS = frozenset(
+    {
+        DEFAULT_RERANKING_MODEL,
+        "jina-reranker-v3",
+    }
+)
+
+LOCAL_RERANKING_MODELS = frozenset(
     {
         "cross-encoder/ms-marco-MiniLM-L-6-v2",
         "BAAI/bge-reranker-base",
         "BAAI/bge-reranker-large",
     }
 )
+
+SUPPORTED_RERANKING_MODELS = CLOUD_RERANKING_MODELS | LOCAL_RERANKING_MODELS
 
 SUPPORTED_GENERATION_MODELS = {
     # "openai": frozenset({"gpt-4o"}),

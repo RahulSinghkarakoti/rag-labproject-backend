@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.model_config import DEFAULT_EMBEDDING_MODEL
 from app.models.document import Document
 from app.models.knowledge_base import KnowledgeBase
 from app.models.project import Project
@@ -71,14 +72,13 @@ class KnowledgeBaseService:
                 "strategy": "recursive",
                 "chunk_size": 1000,
                 "chunk_overlap": 200,
-                "embedding_model": "all-MiniLM-L6-v2",
             }
         )
         embedding_dict = (
             payload.embedding_config.model_dump()
             if payload.embedding_config
             else {
-                "model": "all-MiniLM-L6-v2",
+                "model": DEFAULT_EMBEDDING_MODEL,
             }
         )
 

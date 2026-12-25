@@ -735,7 +735,7 @@ async def main():
         kb = SimpleNamespace(
             id=str(kb_record.id),
             embedding_config=kb_record.embedding_config
-            or {"model": "all-MiniLM-L6-v2"},
+            or {"model": "gemini-embedding-001"},
         )
 
     # Load Questions

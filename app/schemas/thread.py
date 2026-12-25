@@ -6,6 +6,8 @@ from uuid import UUID
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.model_config import (
+    DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_RERANKING_MODEL,
     validate_embedding_model,
     validate_generation_model,
     validate_reranking_model,
@@ -74,7 +76,7 @@ class RetrievalConfig(BaseModel):
     similarity_threshold: float | None = Field(default=None, ge=-1.0, le=1.0)
     mmr_lambda: float = Field(default=0.5, ge=0.0, le=1.0)
     sparse_model: str = Field(default="bm25", min_length=1, max_length=100)
-    dense_model: str = Field(default="all-MiniLM-L6-v2", min_length=1, max_length=100)
+    dense_model: str = Field(default=DEFAULT_EMBEDDING_MODEL, min_length=1, max_length=100)
 
     _validate_dense_model = field_validator("dense_model")(validate_embedding_model)
 
@@ -83,7 +85,7 @@ class RetrievalConfig(BaseModel):
 
 class RerankingConfig(BaseModel):
     enabled: bool = True
-    model: str = Field(default="cross-encoder/ms-marco-MiniLM-L-6-v2", min_length=1, max_length=200)
+    model: str = Field(default=DEFAULT_RERANKING_MODEL, min_length=1, max_length=200)
     top_n: int = Field(default=4, ge=1, le=200)
     top_k: int = Field(default=4, ge=1, le=100)
     batch_size: int = Field(default=16, ge=1, le=256)
@@ -210,12 +212,3 @@ class MessageResponse(BaseModel):
     )
 
     model_config = ConfigDict(from_attributes=True)
-
-    @field_validator("metadata", mode="before")
-    @classmethod
-    def strip_citations(cls, v: Any) -> Any:
-        if isinstance(v, dict) and "citations" in v:
-            clean = dict(v)
-            clean.pop("citations", None)
-            return clean
-        return v

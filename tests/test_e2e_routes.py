@@ -12,13 +12,6 @@ Validates all HTTP routes in the application through FastAPI's TestClient:
 - SSE stream and notification (/api/v1/sse/*)
 """
 
-import os
-
-# Prevent heavy ML model preloading in route integration tests
-os.environ["PRELOAD_ALL_MODELS"] = "false"
-os.environ["PRELOAD_EMBEDDING_MODELS"] = "none"
-os.environ["PRELOAD_RERANKING_MODELS"] = "none"
-
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -343,7 +336,7 @@ def test_e2e_knowledge_base_lifecycle(test_client):
         "name": "Docs KB",
         "description": "KB Description",
         "chunking_config": {"strategy": "recursive", "chunk_size": 1000, "chunk_overlap": 200},
-        "embedding_config": {"provider": "huggingface", "model": "all-MiniLM-L6-v2", "dimension": 384},
+        "embedding_config": {"provider": "google", "model": "gemini-embedding-001", "dimension": 3072},
         "indexing_config": {"vector_store": "pgvector", "similarity_metric": "cosine"},
         "metadata_": {},
         "document_count": 0,
@@ -361,7 +354,7 @@ def test_e2e_knowledge_base_lifecycle(test_client):
                 "name": "Docs KB",
                 "description": "KB Description",
                 "chunking_config": {"strategy": "recursive", "chunk_size": 1000, "chunk_overlap": 200},
-                "embedding_config": {"provider": "huggingface", "model": "all-MiniLM-L6-v2", "dimension": 384},
+                "embedding_config": {"provider": "google", "model": "gemini-embedding-001", "dimension": 3072},
                 "indexing_config": {"vector_store": "pgvector", "similarity_metric": "cosine"},
             },
         )

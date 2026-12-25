@@ -21,6 +21,22 @@ from app.schemas.thread import GenerationConfig, ThreadConfig
 
 logger = logging.getLogger(__name__)
 
+_SINGLE_QUERY_MODES = frozenset({"none", "rewrite", "step_back"})
+
+
+def _clamp_int(value: Any, low: int, high: int, default: int) -> int:
+    try:
+        return max(low, min(int(value), high))
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp_float(value: Any, low: float, high: float, default: float) -> float:
+    try:
+        return max(low, min(float(value), high))
+    except (TypeError, ValueError):
+        return default
+
 
 @dataclass
 class DocumentContextSummary:
@@ -47,11 +63,15 @@ class RoutingDecision(BaseModel):
     query_transformation_mode: Literal[
         "none", "rewrite", "hyde", "multi_query", "step_back", "sub_queries"
     ] = "none"
-    query_count: int = 2
+    query_count: int = 1
+    include_original: bool = True
     retrieval_strategy: Literal["hybrid", "dense", "sparse", "mmr"] = "hybrid"
-    top_k: int = 4
+    top_k: int = 6
+    fetch_k: int = 16
     alpha: float = 0.5
+    mmr_lambda: float = 0.5
     reranking_enabled: bool = True
+    rerank_top_n: int = 4
     temperature: float = 0.2
 
 
@@ -75,24 +95,43 @@ Guidance:
    - "step_back": Foundational, abstract, or conceptual inquiry ("why does", "principles of").
    - "hyde": Domain-specific technical questions where hypothetical passages bridge semantic distance.
    - "multi_query": Questions with alternative phrasings or vocabulary mismatch.
-2. retrieval_strategy:
+2. query_count (integer 1-6):
+   - 1 for "none", "rewrite", or "step_back".
+   - 2-3 for "hyde" or focused "multi_query".
+   - 3-5 for multi-part "sub_queries" or broad "multi_query".
+3. include_original (boolean):
+   - true for "multi_query", "hyde", "step_back", or "none".
+   - false for "rewrite" (when resolving pronouns) or "sub_queries" (when fully decomposing).
+4. retrieval_strategy:
    - "hybrid": Best general-purpose balance of keyword and dense vector search.
    - "sparse": Exact term matching, code symbols, error codes, specific numbers, or tabular CSV lookup.
    - "dense": Purely conceptual or semantic questions without rare proper nouns.
    - "mmr": Exploratory queries where diversity is critical.
-3. top_k: 2 to 4 for simple queries; 6 to 8 for comparative or complex queries.
-4. alpha: 0.1-0.3 for keyword-heavy/code; 0.5 for balanced; 0.7-0.9 for semantic.
-5. reranking_enabled: true for high accuracy; false for trivial greetings.
+5. top_k (integer 2-20) & fetch_k (integer >= top_k, up to 50):
+   - Simple lookup: top_k 4-6, fetch_k 10-16.
+   - Comparative, multi-part, or exploratory: top_k 8-15, fetch_k 20-36.
+6. alpha (float 0.0-1.0): 0.1-0.3 for keyword-heavy/code; 0.5 for balanced; 0.7-0.9 for semantic.
+7. mmr_lambda (float 0.0-1.0): 0.3-0.5 for high diversity when strategy is "mmr"; 0.5-0.7 otherwise.
+8. reranking_enabled (boolean) & rerank_top_n (integer 2-10, <= top_k):
+   - true for high accuracy (rerank_top_n 3-4 for simple, 5-8 for comparative/synthesis); false for trivial greetings.
+9. temperature (float 0.0-1.0):
+   - 0.0-0.2 for strict factual, code, or tabular queries.
+   - 0.3-0.5 for conceptual explanations or synthesis.
+   - 0.6-0.8 for open-ended brainstorming or creative drafting.
 
 Return ONLY a valid JSON object matching this schema:
 {{
   "reasoning": "1-2 sentence explanation of why these settings were selected",
   "query_transformation_mode": "none|rewrite|hyde|multi_query|step_back|sub_queries",
-  "query_count": 2,
+  "query_count": 1,
+  "include_original": true,
   "retrieval_strategy": "hybrid|dense|sparse|mmr",
-  "top_k": 4,
+  "top_k": 6,
+  "fetch_k": 16,
   "alpha": 0.5,
+  "mmr_lambda": 0.5,
   "reranking_enabled": true,
+  "rerank_top_n": 4,
   "temperature": 0.2
 }}"""
 
@@ -119,16 +158,16 @@ class AdaptiveQueryRouter:
                     provider="groq",
                     llm_model="openai/gpt-oss-20b",
                     temperature=0.1,
-                    max_tokens=256,
+                    max_tokens=384,
                 )
                 return provider_model_factory.registry.get("groq", config)
 
-            if os.getenv("GEMINI_API_KEY"):
+            if os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY"):
                 config = GenerationConfig(
                     provider="gemini",
                     llm_model="gemini-3.5-flash-lite",
                     temperature=0.1,
-                    max_tokens=256,
+                    max_tokens=384,
                 )
                 return provider_model_factory.registry.get("gemini", config)
         except Exception as exc:
@@ -159,10 +198,14 @@ class AdaptiveQueryRouter:
                 reasoning="Query is a conversational greeting/chitchat; bypassed heavy retrieval and transformation.",
                 query_transformation_mode="none",
                 query_count=1,
+                include_original=True,
                 retrieval_strategy="hybrid",
                 top_k=2,
+                fetch_k=4,
                 alpha=0.5,
+                mmr_lambda=0.5,
                 reranking_enabled=False,
+                rerank_top_n=2,
                 temperature=0.4,
             )
 
@@ -176,11 +219,15 @@ class AdaptiveQueryRouter:
             return RoutingDecision(
                 reasoning="Comparative multi-topic question detected; selected sub-query decomposition with hybrid retrieval and reranking.",
                 query_transformation_mode="sub_queries",
-                query_count=2,
+                query_count=3,
+                include_original=False,
                 retrieval_strategy="hybrid",
-                top_k=6,
+                top_k=10,
+                fetch_k=24,
                 alpha=0.5,
+                mmr_lambda=0.5,
                 reranking_enabled=True,
+                rerank_top_n=6,
                 temperature=0.2,
             )
 
@@ -191,11 +238,15 @@ class AdaptiveQueryRouter:
                 reasoning="Conceptual inquiry detected; selected step-back query expansion to retrieve foundational principles.",
                 query_transformation_mode="step_back",
                 query_count=1,
+                include_original=True,
                 retrieval_strategy="dense",
-                top_k=4,
+                top_k=6,
+                fetch_k=16,
                 alpha=0.7,
+                mmr_lambda=0.6,
                 reranking_enabled=True,
-                temperature=0.2,
+                rerank_top_n=4,
+                temperature=0.3,
             )
 
         # 4. Code symbols, error traces, or exact tabular keywords
@@ -205,10 +256,14 @@ class AdaptiveQueryRouter:
                 reasoning="Exact term, code symbol, or tabular data query detected; selected keyword-heavy sparse/BM25 retrieval.",
                 query_transformation_mode="none",
                 query_count=1,
+                include_original=True,
                 retrieval_strategy="sparse" if (has_csv or has_code) else "hybrid",
-                top_k=4,
+                top_k=6,
+                fetch_k=12,
                 alpha=0.2,
+                mmr_lambda=0.5,
                 reranking_enabled=True,
+                rerank_top_n=4,
                 temperature=0.1,
             )
 
@@ -219,10 +274,14 @@ class AdaptiveQueryRouter:
                 reasoning="Conversational pronoun reference detected; selected query rewrite using chat history to resolve ambiguity.",
                 query_transformation_mode="rewrite",
                 query_count=1,
+                include_original=False,
                 retrieval_strategy="hybrid",
-                top_k=4,
+                top_k=6,
+                fetch_k=16,
                 alpha=0.5,
+                mmr_lambda=0.5,
                 reranking_enabled=True,
+                rerank_top_n=4,
                 temperature=0.2,
             )
 
@@ -231,10 +290,14 @@ class AdaptiveQueryRouter:
             reasoning=f"Analyzed {len(docs)} document(s) and query intent; selected balanced hybrid retrieval with candidate reranking.",
             query_transformation_mode="rewrite" if has_memory else "none",
             query_count=1,
+            include_original=not has_memory,
             retrieval_strategy="hybrid",
-            top_k=4,
+            top_k=6,
+            fetch_k=16,
             alpha=0.5,
+            mmr_lambda=0.5,
             reranking_enabled=True,
+            rerank_top_n=4,
             temperature=0.2,
         )
 
@@ -308,7 +371,7 @@ class AdaptiveQueryRouter:
 
     @classmethod
     def _parse_llm_json(cls, raw_output: str) -> RoutingDecision | None:
-        """Parses model response into RoutingDecision."""
+        """Parses and clamps model response into RoutingDecision."""
         if not raw_output or not raw_output.strip():
             return None
 
@@ -323,15 +386,27 @@ class AdaptiveQueryRouter:
 
         try:
             data = json.loads(text)
+            mode = data.get("query_transformation_mode", "none")
+            query_count = 1 if mode in _SINGLE_QUERY_MODES else _clamp_int(data.get("query_count"), 1, 10, 2)
+            top_k = _clamp_int(data.get("top_k"), 1, 100, 6)
+            reranking_enabled = bool(data.get("reranking_enabled", True))
+            default_fetch_k = min(200, max(top_k * 2, 12)) if reranking_enabled else top_k
+            fetch_k = max(top_k, _clamp_int(data.get("fetch_k"), 1, 200, default_fetch_k))
+            rerank_top_n = min(top_k, _clamp_int(data.get("rerank_top_n"), 1, 100, min(top_k, 4)))
+
             return RoutingDecision(
                 reasoning=str(data.get("reasoning", "AI selected optimal configuration.")),
-                query_transformation_mode=data.get("query_transformation_mode", "none"),
-                query_count=int(data.get("query_count", 2)),
+                query_transformation_mode=mode,
+                query_count=query_count,
+                include_original=bool(data.get("include_original", True)),
                 retrieval_strategy=data.get("retrieval_strategy", "hybrid"),
-                top_k=int(data.get("top_k", 4)),
-                alpha=float(data.get("alpha", 0.5)),
-                reranking_enabled=bool(data.get("reranking_enabled", True)),
-                temperature=float(data.get("temperature", 0.2)),
+                top_k=top_k,
+                fetch_k=fetch_k,
+                alpha=_clamp_float(data.get("alpha"), 0.0, 1.0, 0.5),
+                mmr_lambda=_clamp_float(data.get("mmr_lambda"), 0.0, 1.0, 0.5),
+                reranking_enabled=reranking_enabled,
+                rerank_top_n=rerank_top_n,
+                temperature=_clamp_float(data.get("temperature"), 0.0, 2.0, 0.2),
             )
         except Exception:
             return None
@@ -346,20 +421,23 @@ class AdaptiveQueryRouter:
                     update={
                         "mode": decision.query_transformation_mode,
                         "query_count": decision.query_count,
+                        "include_original": decision.include_original,
                     }
                 ),
                 "retrieval": base.retrieval.model_copy(
                     update={
                         "strategy": decision.retrieval_strategy,
                         "top_k": decision.top_k,
+                        "fetch_k": decision.fetch_k,
                         "alpha": decision.alpha,
+                        "mmr_lambda": decision.mmr_lambda,
                     }
                 ),
                 "reranking": base.reranking.model_copy(
                     update={
                         "enabled": decision.reranking_enabled,
-                        "top_n": decision.top_k,
-                        "top_k": decision.top_k,
+                        "top_n": decision.rerank_top_n,
+                        "top_k": decision.rerank_top_n,
                     }
                 ),
                 "generation": base.generation.model_copy(

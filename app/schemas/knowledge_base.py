@@ -4,11 +4,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.model_config import validate_embedding_model
+from app.core.model_config import DEFAULT_EMBEDDING_MODEL, validate_embedding_model
 
 
 class ChunkingConfig(BaseModel):
-    strategy: Literal["recursive", "markdown", "semantic", "character"] = "recursive"
+    parser_engine: Literal["auto", "docling", "fast"] = "auto"
+    strategy: Literal["structure_aware", "recursive", "markdown", "semantic", "character"] = "structure_aware"
     chunk_size: int = Field(default=1000, ge=100, le=4000)
     chunk_overlap: int = Field(default=200, ge=0, le=1000)
 
@@ -19,8 +20,7 @@ class ChunkingConfig(BaseModel):
         return self
 
 class EmbeddingConfig(BaseModel):
-    model: str = "all-MiniLM-L6-v2"
-    # dimension: Optional[int] = 384
+    model: str = DEFAULT_EMBEDDING_MODEL
     _validate_model = field_validator("model")(validate_embedding_model)
 
 

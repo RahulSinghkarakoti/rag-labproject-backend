@@ -8,6 +8,7 @@ from app.rag.chunking.splitter import (
     RecursiveChunker,
     SemanticChunker,
 )
+from app.rag.chunking.structure_aware import StructureAwareChunker
 
 logger = logging.getLogger(__name__)
 
@@ -19,8 +20,9 @@ class ChunkerFactory:
     """
 
     STRATEGY_COMPATIBILITY = {
-        "recursive": ["pdf", "text", "markdown", "csv"],
-        "character": ["pdf", "text", "markdown", "csv"],
+        "structure_aware": ["pdf", "text", "markdown", "csv", "docx", "pptx", "xlsx"],
+        "recursive": ["pdf", "text", "markdown", "csv", "docx", "pptx", "xlsx"],
+        "character": ["pdf", "text", "markdown", "csv", "docx", "pptx", "xlsx"],
         "semantic": ["pdf", "text", "markdown"],
         "markdown": ["markdown", "text"],
     }
@@ -53,7 +55,13 @@ class ChunkerFactory:
             )
             normalized_strategy = "recursive"
 
-        if normalized_strategy == "character":
+        if normalized_strategy == "structure_aware":
+            return StructureAwareChunker(
+                chunk_size=chunk_size,
+                chunk_overlap=chunk_overlap,
+            )
+
+        elif normalized_strategy == "character":
             return CharacterChunker(
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,

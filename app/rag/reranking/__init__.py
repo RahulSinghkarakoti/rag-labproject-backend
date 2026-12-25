@@ -1,7 +1,7 @@
 from app.rag.reranking.reranker import (
     CrossEncoderReranker,
-    preload_reranking_models,
+    JinaReranker,
     rerank_documents,
 )
 
-__all__ = ["CrossEncoderReranker", "preload_reranking_models", "rerank_documents"]
+__all__ = ["CrossEncoderReranker", "JinaReranker", "rerank_documents"]

@@ -6,6 +6,11 @@ from app.rag.chunking.splitter import (
     RecursiveChunker,
     SemanticChunker,
 )
+from app.rag.chunking.structure_aware import (
+    StructureAwareChunker,
+    StructureAwareMarkdownChunker,
+    StructureAwareTabularChunker,
+)
 
 __all__ = [
     "BaseChunker",
@@ -14,4 +19,7 @@ __all__ = [
     "CharacterChunker",
     "MarkdownChunker",
     "SemanticChunker",
+    "StructureAwareChunker",
+    "StructureAwareMarkdownChunker",
+    "StructureAwareTabularChunker",
 ]

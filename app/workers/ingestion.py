@@ -5,14 +5,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.cancellation import cancellation_manager
-from app.core.model_config import validate_embedding_model
+from app.core.model_config import DEFAULT_EMBEDDING_MODEL, validate_embedding_model
 from app.core.redis import get_redis_pool
 from app.core.sse import publisher
 from app.database.database import AsyncSessionLocal
 from app.models.document import Document
 from app.models.knowledge_base import KnowledgeBase
 from app.rag.chunking import ChunkerFactory
-from app.rag.embeddings import SentenceTransformerEmbedder
+from app.rag.embeddings import GeminiEmbedder
 from app.rag.loaders import LoaderFactory
 from app.rag.loaders.detector import FileTypeDetector
 from app.rag.pipeline.ingestion import IngestionCancelledException, IngestionPipeline
@@ -103,13 +103,14 @@ async def ingest_document(ctx: dict, document_id: str):
                 file_type = detector.detect(document.storage_path)
 
                 embedding_config = kb.embedding_config or {}
-                embedding_model = embedding_config.get("model", "all-MiniLM-L6-v2")
+                embedding_model = embedding_config.get("model", DEFAULT_EMBEDDING_MODEL)
                 validate_embedding_model(embedding_model)
-                embedder = SentenceTransformerEmbedder(model_name=embedding_model)
+                embedder = GeminiEmbedder(model_name=embedding_model)
 
                 chunk_config = kb.chunking_config or {}
+                parser_engine = chunk_config.get("parser_engine", "auto")
                 chunker = ChunkerFactory.create(
-                    strategy=chunk_config.get("strategy", "recursive"),
+                    strategy=chunk_config.get("strategy", "structure_aware"),
                     chunk_size=chunk_config.get("chunk_size", 1000),
                     chunk_overlap=chunk_config.get("chunk_overlap", 200),
                     file_type=file_type,
@@ -128,6 +129,7 @@ async def ingest_document(ctx: dict, document_id: str):
                     document_id=document_id,
                     sse_channel=user_channel,
                     is_cancelled=is_cancelled_check,
+                    parser_engine=parser_engine,
                     metadata={
                         "filename": document.name,
                         "type": document.mime_type,
@@ -139,6 +141,7 @@ async def ingest_document(ctx: dict, document_id: str):
                         "embedding_dimension": embedder.dimension(),
                         "chunking_strategy": chunker.strategy_name,
                         "chunking_config": chunk_config,
+                        "parser_engine": parser_engine,
                     },
                 )
 

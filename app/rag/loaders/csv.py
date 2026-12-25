@@ -22,32 +22,48 @@ _set_csv_max_field_size()
 
 
 class CSVFileLoader(BaseLoader):
-    """Loader for CSV files using Python's standard csv module."""
+    """
+    Loader for CSV and TSV files.
+    Preserves table headers and column schema for structure-aware tabular chunking.
+    """
 
     def load(self, file_path: str | Path) -> list[Document]:
         _set_csv_max_field_size()
         path = Path(file_path)
+        delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
 
-        def _read_rows(encoding: str) -> list[Document]:
-            docs: list[Document] = []
-            with open(path, mode="r", encoding=encoding, newline="", errors="strict") as f:
-                reader = csv.DictReader(f)
-                for row_idx, row in enumerate(reader):
-                    content_lines = [
-                        f"{col}: {val}" for col, val in row.items() if col is not None
-                    ]
-                    docs.append(
-                        Document(
-                            page_content="\n".join(content_lines),
-                            metadata={"source": str(path), "row": row_idx},
-                        )
-                    )
-            return docs
+        def _read_content(encoding: str) -> tuple[str, list[str], int]:
+            with open(path, mode="r", encoding=encoding, newline="", errors="replace") as f:
+                reader = csv.reader(f, delimiter=delimiter)
+                try:
+                    headers = next(reader)
+                except StopIteration:
+                    return "", [], 0
+
+                headers = [h.strip() for h in headers if h is not None]
+                row_count = sum(1 for _ in reader)
+
+            # Re-read raw content for chunker processing
+            raw_text = path.read_text(encoding=encoding, errors="replace").replace("\x00", "")
+            return raw_text, headers, row_count
 
         try:
-            return _read_rows("utf-8-sig")
-        except (UnicodeDecodeError, RuntimeError):
-            try:
-                return _read_rows("latin-1")
-            except Exception:
-                raise
+            raw_text, headers, row_count = _read_content("utf-8-sig")
+        except Exception:
+            raw_text, headers, row_count = _read_content("latin-1")
+
+        metadata = {
+            "source": str(path),
+            "file_name": path.name,
+            "file_type": "csv",
+            "headers": headers,
+            "total_rows": row_count,
+            "delimiter": delimiter,
+        }
+
+        return [
+            Document(
+                page_content=raw_text,
+                metadata=metadata,
+            )
+        ]

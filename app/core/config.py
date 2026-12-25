@@ -17,11 +17,11 @@ class Settings(BaseSettings):
     REDIS_PORT:int
 
     HF_TOKEN:str
+    JINA_API_KEY: str = ""
 
-    # Model Preloading Configuration
-    PRELOAD_ALL_MODELS: bool = False
-    PRELOAD_EMBEDDING_MODELS: str = "none"
-    PRELOAD_RERANKING_MODELS: str = "none"
+    # Reranking Fallback Configuration
+    RERANK_FALLBACK_TO_LOCAL: bool = True
+    RERANK_LOCAL_FALLBACK_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
     # Thread Summary & Memory Compaction Configuration
     THREAD_SUMMARY_RECENT_TURNS: int = 8

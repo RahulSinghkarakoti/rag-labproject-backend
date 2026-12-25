@@ -40,6 +40,28 @@ class ModelCallResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class RetrievalResultResponse(BaseModel):
+    id: UUID
+    chunk_id: UUID
+    rank: int | None = None
+    score: float | None = None
+    rerank_score: float | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict, validation_alias="metadata_")
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class RetrievalRunResponse(BaseModel):
+    id: UUID
+    run_id: UUID
+    query: str
+    retriever_type: str
+    top_k: int | None = None
+    results: list[RetrievalResultResponse] = Field(default_factory=list)
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class RunDetailsResponse(BaseModel):
     id: UUID
     thread_id: UUID
@@ -52,5 +74,6 @@ class RunDetailsResponse(BaseModel):
     error: Any | None = None
     steps: list[RunStepResponse] = Field(default_factory=list)
     model_calls: list[ModelCallResponse] = Field(default_factory=list)
+    retrieval_runs: list[RetrievalRunResponse] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
